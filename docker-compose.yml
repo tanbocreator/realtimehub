@@ -1,4 +1,26 @@
 services:
+  chat:
+    build:
+      context: .
+      args:
+        http_proxy: ${BUILD_PROXY:-}
+        https_proxy: ${BUILD_PROXY:-}
+        HTTP_PROXY: ${BUILD_PROXY:-}
+        HTTPS_PROXY: ${BUILD_PROXY:-}
+        no_proxy: localhost,127.0.0.1
+    container_name: realtimehub-chat
+    restart: unless-stopped
+    ports:
+      - "0.0.0.0:9080:9080"
+    environment:
+      - REDIS_HOST=redis
+      - REDIS_PORT=6379
+    volumes:
+      - .:/code
+    depends_on:
+      redis:
+        condition: service_healthy
+
   redis:
     image: redis:7
     container_name: realtimehub-redis
