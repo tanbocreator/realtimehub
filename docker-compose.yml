@@ -1,56 +1,69 @@
+# Realtimehub 开发环境编排
+# 常用命令：
+#   docker compose up -d     启动全部服务
+#   docker compose ps        查看状态（healthy 才算就绪）
+#   docker compose logs -f   看日志
+#   docker compose stop      停止（不删除容器/数据）
+
 services:
+  # ===== 聊天应用（Day 3 导入的原项目：FastAPI + WebSocket + Redis Streams）=====
   chat:
     build:
-      context: .
-      args:
-        http_proxy: ${BUILD_PROXY:-}
+      context: .              # 用本目录的 Dockerfile 构建镜像
+      args:                   # 构建期代理：值来自 .env 的 BUILD_PROXY
+        http_proxy: ${BUILD_PROXY:-}   # 本机 VM 无法直连外网，构建时 apk/pip 需要走代理
         https_proxy: ${BUILD_PROXY:-}
         HTTP_PROXY: ${BUILD_PROXY:-}
         HTTPS_PROXY: ${BUILD_PROXY:-}
-        no_proxy: localhost,127.0.0.1
+        no_proxy: localhost,127.0.0.1   # 构建时访问本地地址不走代理
     container_name: realtimehub-chat
-    restart: unless-stopped
+    restart: unless-stopped   # 异常退出 / 重启 Docker / 重启虚拟机后自动拉起
     ports:
-      - "0.0.0.0:9080:9080"
+      - "0.0.0.0:9080:9080"   # 宿主机9080 -> 容器9080；绑所有网卡，Windows 浏览器才能访问
     environment:
-      - REDIS_HOST=redis
+      - REDIS_HOST=redis      # 容器里连 Redis 用"服务名"，不是 localhost（容器内 localhost 是容器自己）
       - REDIS_PORT=6379
     volumes:
-      - .:/code
+      - .:/code               # 把仓库目录挂载进容器：改宿主机代码 + uvicorn reload = 热重载
     depends_on:
       redis:
-        condition: service_healthy
+        condition: service_healthy   # 等 Redis 健康检查通过再启动 chat
 
+  # ===== Redis 7：聊天消息存储（Streams）=====
   redis:
     image: redis:7
     container_name: realtimehub-redis
     restart: unless-stopped
     ports:
-      - "127.0.0.1:6379:6379"
+      - "127.0.0.1:6379:6379" # 只绑 127.0.0.1：仅虚拟机内部可访问，不对局域网开放
     healthcheck:
-      test: ["CMD", "redis-cli", "ping"]
-      interval: 5s
-      timeout: 3s
-      retries: 5
+      test: ["CMD", "redis-cli", "ping"]   # 容器内执行 redis-cli ping，返回 PONG 视为健康
+      interval: 5s            # 每 5 秒检查一次
+      timeout: 3s             # 单次检查超时 3 秒
+      retries: 5              # 连续失败 5 次判定 unhealthy
 
+  # ===== MySQL 8.0：业务数据 =====
   mysql:
     image: mysql:8.0
     container_name: realtimehub-mysql
     restart: unless-stopped
     environment:
-      MYSQL_ROOT_PASSWORD: rootpass
-      MYSQL_DATABASE: realtimehub
-      MYSQL_USER: app
+      MYSQL_ROOT_PASSWORD: rootpass   # root 密码（仅本地开发使用）
+      MYSQL_DATABASE: realtimehub     # 首次启动自动创建该数据库
+      MYSQL_USER: app                 # 自动创建业务账号
       MYSQL_PASSWORD: apppass
     ports:
-      - "127.0.0.1:3307:3306"
+      - "127.0.0.1:3307:3306" # 宿主机3307 -> 容器3306（宿主机3306留给另一套 MySQL）
     volumes:
-      - mysql_data:/var/lib/mysql
+      - mysql_data:/var/lib/mysql     # 数据卷：容器删除/重建后数据不丢
     healthcheck:
+      # 在容器内执行 mysqladmin ping 判断数据库是否就绪
+      # $$ 是 compose 的转义：容器里实际看到的是 $MYSQL_ROOT_PASSWORD
       test: ["CMD-SHELL", "mysqladmin ping -h127.0.0.1 -uroot -p$$MYSQL_ROOT_PASSWORD"]
       interval: 5s
       timeout: 5s
       retries: 10
 
+# 具名数据卷（由 Docker 管理，实际路径 /var/lib/docker/volumes/realtimehub_mysql_data）
 volumes:
   mysql_data:
