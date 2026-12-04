@@ -1,6 +1,9 @@
 # tests/test_config.py
 # W2 Day1：验证 pydantic-settings 配置的三种来源：
 #   默认值（不读 .env / 无环境变量）/ 环境变量覆盖 / .env 文件读取
+# W3 收尾：非 dev 环境必须拒绝默认 JWT 密钥（防伪造 token）
+import pytest
+
 from app.core.config import Settings
 
 
@@ -31,3 +34,9 @@ def test_env_file_reading(tmp_path, monkeypatch):
     s = Settings(_env_file=str(env))
     assert s.redis_host == "from-dotenv"
     assert s.redis_port == 6390
+
+
+def test_rejects_default_jwt_secret_outside_dev():
+    """非开发环境（app_env != dev）下必须拒绝默认 JWT 密钥（防伪造 token）。"""
+    with pytest.raises(ValueError):
+        Settings(_env_file=None, app_env="prod")

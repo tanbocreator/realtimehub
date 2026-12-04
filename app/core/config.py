@@ -5,8 +5,13 @@
 
 - 本机开发：仓库根目录 .env（不入库，模板见 .env.example）
 - 容器运行：compose 注入的环境变量（如 REDIS_HOST=redis）自动覆盖 .env
+- 安全底线：非 dev 环境（app_env != "dev"）禁止使用默认 JWT 密钥
 """
+from pydantic import model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
+
+# 默认 JWT 密钥（仅限本地开发；非 dev 环境会被拒绝）
+DEFAULT_JWT_SECRET = "dev-secret-change-me"
 
 
 class Settings(BaseSettings):
@@ -18,6 +23,9 @@ class Settings(BaseSettings):
         extra="ignore",           # 忽略 .env 里不属于本类的多余变量
     )
 
+    # ---- 运行环境 ----
+    app_env: str = "dev"          # dev / test / prod
+
     # ---- Redis ----
     redis_host: str = "localhost"
     redis_port: int = 6379
@@ -27,9 +35,18 @@ class Settings(BaseSettings):
     database_url: str = "mysql+aiomysql://app:apppass@127.0.0.1:3307/realtimehub"
 
     # ---- JWT（W2 Day2 起使用）----
-    jwt_secret: str = "dev-secret-change-me"
+    jwt_secret: str = DEFAULT_JWT_SECRET
     jwt_algorithm: str = "HS256"
     jwt_expire_minutes: int = 60
+
+    @model_validator(mode="after")
+    def _reject_default_secret_outside_dev(self):
+        """安全底线：默认密钥可被任何人伪造 token，非 dev 环境必须改掉。"""
+        if self.app_env != "dev" and self.jwt_secret == DEFAULT_JWT_SECRET:
+            raise ValueError(
+                "JWT_SECRET must be changed outside dev environment"
+            )
+        return self
 
 
 # 单例：整个进程共享一份配置对象

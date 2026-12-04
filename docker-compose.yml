@@ -25,6 +25,7 @@ services:
     environment:
       - REDIS_HOST=redis      # 容器里连 Redis 用"服务名"，不是 localhost（容器内 localhost 是容器自己）
       - REDIS_PORT=6379
+      - JWT_SECRET=${JWT_SECRET:-}
       # 容器里连 MySQL 同样用服务名 mysql:3306（宿主机端口 3307 只用于本机开发/迁移）
       - DATABASE_URL=mysql+aiomysql://app:apppass@mysql:3306/realtimehub
     volumes:
