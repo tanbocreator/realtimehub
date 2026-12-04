@@ -31,4 +31,5 @@ ENV http_proxy= \
     HTTPS_PROXY=
 
 COPY . .
-CMD ["python", "chat.py"]
+# Day 7 起：应用入口为 app/main.py（chat.py 已删除）
+CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "9080", "--reload"]

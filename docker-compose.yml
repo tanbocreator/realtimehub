@@ -6,7 +6,7 @@
 #   docker compose stop      停止（不删除容器/数据）
 
 services:
-  # ===== 聊天应用（Day 3 导入的原项目：FastAPI + WebSocket + Redis Streams）=====
+  # ===== 聊天应用（Day 7 起入口为 app/main.py：FastAPI + WebSocket + Redis Streams）=====
   chat:
     build:
       context: .              # 用本目录的 Dockerfile 构建镜像
@@ -17,6 +17,8 @@ services:
         HTTPS_PROXY: ${BUILD_PROXY:-}
         no_proxy: localhost,127.0.0.1   # 构建时访问本地地址不走代理
     container_name: realtimehub-chat
+    # 覆盖镜像 CMD：直接以 uvicorn 启动应用入口（--reload 支持热重载）
+    command: ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "9080", "--reload"]
     restart: unless-stopped   # 异常退出 / 重启 Docker / 重启虚拟机后自动拉起
     ports:
       - "0.0.0.0:9080:9080"   # 宿主机9080 -> 容器9080；绑所有网卡，Windows 浏览器才能访问
