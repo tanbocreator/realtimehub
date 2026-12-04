@@ -14,6 +14,7 @@ from app.db.base import Base
 # 让模型注册进 Base.metadata（Day3：仅 user 表）
 import app.auth.models  # noqa: F401
 import app.chat.models  # noqa: F401
+import app.social.models  # noqa: F401
 
 config = context.config
 if config.config_file_name is not None:
