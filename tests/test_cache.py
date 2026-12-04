@@ -114,3 +114,27 @@ def test_concurrent_misses_only_one_db_query():
             await redis.aclose()
 
     asyncio.run(go())
+
+
+def test_cache_ttl_is_randomized():
+    """正常缓存 TTL 应在 [3600, 3900] 区间（3600 + random(0,300)）。"""
+
+    async def go():
+        redis = aioredis.from_url(_redis_url(), decode_responses=True)
+        ttls = []
+        try:
+            for i in range(5):
+                sid = 94000 + i
+                await redis.delete(f"shop:cache:{sid}", f"shop:lock:{sid}")
+                db = FakeDb(FakeShop(sid))
+                await get_shop_detail(sid, db, redis)
+                ttls.append(await redis.ttl(f"shop:cache:{sid}"))
+        finally:
+            for i in range(5):
+                sid = 94000 + i
+                await redis.delete(f"shop:cache:{sid}", f"shop:lock:{sid}")
+            await redis.aclose()
+        assert all(3600 <= t <= 3900 for t in ttls)
+        assert len(set(ttls)) > 1        # 5 个 TTL 不应全相同（随机生效）
+
+    asyncio.run(go())

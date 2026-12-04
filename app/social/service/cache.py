@@ -1,15 +1,20 @@
 """商铺详情缓存（Cache Aside）。"""
 import asyncio
 import json
+import random
 import uuid
 
 from app.social.models import Shop
 
-CACHE_TTL = 3600            # 基础 TTL（Task 4 改为随机）
 NULL_TTL = 60               # 防穿透：不存在的 id 缓存空值 60 秒
 LOCK_TTL = 10               # 防击穿：重建互斥锁 10 秒
 LOCK_RETRY_INTERVAL = 0.05  # 未抢到锁：重试间隔 50ms
 LOCK_RETRY_TIMEOUT = 1.0    # 未抢到锁：最长等待 1 秒
+
+
+def _cache_ttl() -> int:
+    """防雪崩：TTL = 3600 + 随机(0,300) 秒，打散过期时间。"""
+    return 3600 + random.randint(0, 300)
 
 
 async def get_shop_detail(shop_id: int, db, redis) -> dict | None:
@@ -75,5 +80,5 @@ async def _rebuild_cache(shop_id: int, db, redis, key: str) -> dict | None:
     if data is None:
         await redis.set(key, "", ex=NULL_TTL)
         return None
-    await redis.set(key, json.dumps(data), ex=CACHE_TTL)
+    await redis.set(key, json.dumps(data), ex=_cache_ttl())   # 防雪崩：随机 TTL
     return data
