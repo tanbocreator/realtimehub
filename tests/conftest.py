@@ -50,3 +50,9 @@ def client():
     app.dependency_overrides[get_db] = override_get_db
     yield AsyncClient(transport=ASGITransport(app=app), base_url="http://test")
     app.dependency_overrides.pop(get_db, None)
+
+
+@pytest.fixture()
+def session_factory():
+    """给服务层测试用的会话工厂（NullPool，每测试自建会话）。"""
+    return TestSession
