@@ -28,11 +28,16 @@ def _room() -> str:
 
 
 def _seed(session_factory, room_name):
-    """建用户 + 房间 + 成员关系，返回 user_id。"""
+    """建用户 + 房间 + 成员关系，返回 (user_id, nickname)。"""
 
     async def go():
+        nickname = "u" + uuid.uuid4().hex[:8]
         async with session_factory() as db:
-            user = User(phone=_phone(), password_hash=hash_password("x"))
+            user = User(
+                phone=_phone(),
+                password_hash=hash_password("x"),
+                nickname=nickname,
+            )
             room = Room(name=room_name)
             db.add_all([user, room])
             await db.commit()
@@ -40,7 +45,7 @@ def _seed(session_factory, room_name):
             await db.refresh(room)
             db.add(RoomMember(room_id=room.id, user_id=user.id))
             await db.commit()
-            return user.id
+            return user.id, nickname
 
     return asyncio.run(go())
 
@@ -60,7 +65,7 @@ def test_authenticate_ws_rejects_bad_token(session_factory, monkeypatch):
 
 def test_authenticate_ws_rejects_non_member(session_factory, monkeypatch):
     monkeypatch.setattr(conn_mod, "AsyncSessionLocal", session_factory)
-    user_id = _seed(session_factory, _room())
+    user_id, _ = _seed(session_factory, _room())
     token = create_access_token(str(user_id))
     # 进一个没有成员关系的房间
     assert (
@@ -72,15 +77,18 @@ def test_authenticate_ws_rejects_non_member(session_factory, monkeypatch):
 def test_authenticate_ws_accepts_member(session_factory, monkeypatch):
     monkeypatch.setattr(conn_mod, "AsyncSessionLocal", session_factory)
     name = _room()
-    user_id = _seed(session_factory, name)
+    user_id, nickname = _seed(session_factory, name)
     token = create_access_token(str(user_id))
-    got = asyncio.run(authenticate_ws(FakeWS(token), {"username": "a", "room": name}))
+    chat_info = {"username": "客户端随便写的名字", "room": name}
+    got = asyncio.run(authenticate_ws(FakeWS(token), chat_info))
     assert got == user_id
+    # 身份绑定：显示名必须以账号昵称为准（忽略客户端传的 username）
+    assert chat_info["username"] == nickname
 
 
 def test_authenticate_ws_rejects_expired_token(session_factory, monkeypatch):
     monkeypatch.setattr(conn_mod, "AsyncSessionLocal", session_factory)
     name = _room()
-    user_id = _seed(session_factory, name)
+    user_id, _ = _seed(session_factory, name)
     token = create_access_token(str(user_id), expires_minutes=-1)  # 已过期
     assert asyncio.run(authenticate_ws(FakeWS(token), {"username": "a", "room": name})) is None

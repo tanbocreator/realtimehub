@@ -6,6 +6,7 @@ import contextvars
 import uuid
 
 from app.core.redis import get_redis_pool
+from app.auth.models import User
 from app.chat.service import is_room_member
 from app.core.security import decode_access_token
 from app.db.base import AsyncSessionLocal
@@ -98,4 +99,10 @@ async def authenticate_ws(websocket, chat_info: dict) -> int | None:
     async with AsyncSessionLocal() as db:
         if not await is_room_member(db, chat_info["room"], user_id):
             return None
+        # 身份绑定：显示名以账号昵称为准（忽略客户端传的 username，
+        # 防冒充他人/抢占他人用户名；昵称为空时用 user<id> 兜底）
+        user = await db.get(User, user_id)
+        if user is None:
+            return None
+        chat_info["username"] = user.nickname or f"user{user_id}"
     return user_id
