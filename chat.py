@@ -15,8 +15,10 @@ from starlette.websockets import WebSocket, WebSocketDisconnect
 from websockets.exceptions import ConnectionClosedError, ConnectionClosedOK
 from redis.exceptions import ConnectionError as ServerConnectionClosedError
 
-REDIS_HOST = os.getenv('REDIS_HOST', 'localhost')
-REDIS_PORT = int(os.getenv('REDIS_PORT', '6379'))
+# 配置与 Redis 连接池已搬到 app/core（Day 5）；chat.py 只负责运行逻辑
+from app.core.config import REDIS_HOST, REDIS_PORT
+from app.core.redis import get_redis_pool
+
 XREAD_TIMEOUT = 0
 XREAD_COUNT = 100
 NUM_PREVIOUS = 30
@@ -95,20 +97,6 @@ def get_local_ip():
         return '127.0.0.1'
 
     return ip
-
-
-async def get_redis_pool():
-    try:
-        redis_url = f"redis://{REDIS_HOST}:{REDIS_PORT}"
-        pool = await aioredis.from_url(
-            redis_url,
-            encoding='utf-8',
-            decode_responses=True
-        )
-        return pool
-    except ConnectionRefusedError as e:
-        print('cannot connect to redis on:', REDIS_HOST, REDIS_PORT)
-        return None
 
 
 async def get_chat_history():
