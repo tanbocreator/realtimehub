@@ -29,7 +29,7 @@ async def get_chat_history():
 
 async def ws_send_moderator(websocket: WebSocket, chat_info: dict):
     """管理员端：监听多个房间的 Stream，把新消息推给 /ws/moderator 连接。"""
-    pool = await get_redis_pool()
+    pool = get_redis_pool()
     streams = chat_info["room"].split(",")
     latest_ids = {stream: "$" for stream in streams}
     ws_connected = True
@@ -54,7 +54,7 @@ async def ws_send_moderator(websocket: WebSocket, chat_info: dict):
 
 async def ws_send(websocket: WebSocket, chat_info: dict):
     """用户端：先回放最近 NUM_PREVIOUS 条历史，再阻塞监听新消息推给客户端。"""
-    pool = await get_redis_pool()
+    pool = get_redis_pool()
     stream_key = cvar_tenant.get() + ":stream"
     latest_ids = {stream_key: "$"}
     ws_connected = True
@@ -94,7 +94,6 @@ async def ws_send(websocket: WebSocket, chat_info: dict):
         except ServerConnectionClosedError:
             print("redis server connection closed")
             return
-    await pool.aclose()
 
 
 async def ws_recieve(websocket: WebSocket, chat_info: dict):
@@ -103,7 +102,7 @@ async def ws_recieve(websocket: WebSocket, chat_info: dict):
     函数名拼写 recieve 沿用原项目（不改成 receive），保持调用关系原样。
     """
     ws_connected = False
-    pool = await get_redis_pool()
+    pool = get_redis_pool()
     added = await add_room_user(chat_info, pool)
 
     if added:
@@ -142,7 +141,6 @@ async def ws_recieve(websocket: WebSocket, chat_info: dict):
             print("redis server connection closed")
             return
 
-    await pool.aclose()
 
 
 async def announce(pool, chat_info: dict, action: str):

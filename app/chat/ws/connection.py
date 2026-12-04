@@ -36,7 +36,7 @@ def build_tenant(websocket, chat_info: dict) -> str:
 async def verify_user_for_room(chat_info):
     """入场校验：Redis 可用、用户名不重复、房间在白名单内。"""
     verified = True
-    pool = await get_redis_pool()
+    pool = get_redis_pool()
     if not pool:
         print("Redis connection failure")
         return False
@@ -50,7 +50,6 @@ async def verify_user_for_room(chat_info):
     # TODO: 受限用户名 / 受限房间 / 白名单等校验（W3 引入 room_member 后落地）
     if not chat_info["room"] in ALLOWED_ROOMS:
         verified = False
-    await pool.aclose()
     return verified
 
 

@@ -1,15 +1,28 @@
 # tests/test_redis_pool.py
-# 单元测试：不依赖真实 Redis，用 fake from_url 捕获参数
+# W2 Day1：验证共享连接池的生命周期：未初始化→None；
+# init 创建（URL 来自 config）；close 释放。
 import asyncio
 
 from app.core import config, redis as redis_module
 
 
 class FakePool:
-    """假的 Redis 连接对象，仅用于断言返回类型。"""
+    """假的 Redis 连接池，记录是否被关闭。"""
+
+    def __init__(self):
+        self.closed = False
+
+    async def aclose(self):
+        self.closed = True
 
 
-def test_get_redis_pool_uses_config(monkeypatch):
+def test_get_redis_pool_returns_none_before_init():
+    """没初始化时，get 返回 None（调用方需判空）。"""
+    assert redis_module.get_redis_pool() is None
+
+
+def test_init_creates_shared_pool(monkeypatch):
+    """init 用 config 里的地址创建池，并且全局只此一份。"""
     captured = {}
 
     async def fake_from_url(url, **kwargs):
@@ -17,22 +30,32 @@ def test_get_redis_pool_uses_config(monkeypatch):
         captured["kwargs"] = kwargs
         return FakePool()
 
-    # 替换 redis.asyncio.from_url，断言 URL 由 config 拼出、参数原样传递
     monkeypatch.setattr(redis_module.aioredis, "from_url", fake_from_url)
     monkeypatch.setattr(config, "REDIS_HOST", "fakehost")
     monkeypatch.setattr(config, "REDIS_PORT", 1234)
 
-    pool = asyncio.run(redis_module.get_redis_pool())
+    asyncio.run(redis_module.init_redis_pool())
 
+    pool = redis_module.get_redis_pool()
     assert isinstance(pool, FakePool)
     assert captured["url"] == "redis://fakehost:1234"
-    assert captured["kwargs"] == {"encoding": "utf-8", "decode_responses": True}
+    # max_connections 等参数来自连接池实现，这里只断言关键 kwargs
+    assert captured["kwargs"]["decode_responses"] is True
 
 
-def test_get_redis_pool_returns_none_on_connection_refused(monkeypatch):
+def test_close_releases_pool(monkeypatch):
+    """close 后池被关闭（aclose 被调用），get 重新返回 None。"""
+    created = {}
+
     async def fake_from_url(url, **kwargs):
-        raise ConnectionRefusedError()
+        pool = FakePool()
+        created["pool"] = pool
+        return pool
 
     monkeypatch.setattr(redis_module.aioredis, "from_url", fake_from_url)
 
-    assert asyncio.run(redis_module.get_redis_pool()) is None
+    asyncio.run(redis_module.init_redis_pool())
+    asyncio.run(redis_module.close_redis_pool())
+
+    assert created["pool"].closed is True
+    assert redis_module.get_redis_pool() is None
