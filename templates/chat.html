@@ -84,7 +84,7 @@
                         message_content.appendChild(document.createTextNode(data['msg']));
                         message_content.setAttribute('class', 'announcement');
                         let user_list = document.getElementById('user-list');
-                        user_list.innerHTML = data['users'];
+                        user_list.textContent = data['users'];
                     }
                     message.appendChild(message_content);
                     messages.appendChild(message);

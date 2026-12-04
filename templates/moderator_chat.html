@@ -62,7 +62,7 @@
                           room_list.setAttribute('id', room_id);
                           all_user_rooms.appendChild(room_list);
                         }
-                        room_list.innerHTML = data['room'] +": "+ data['users'];
+                        room_list.textContent = data['room'] +": "+ data['users'];
                     }
                     message.appendChild(message_content);
                     messages.appendChild(message);
