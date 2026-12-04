@@ -6,6 +6,9 @@ import contextvars
 import uuid
 
 from app.core.redis import get_redis_pool
+from app.chat.service import is_room_member
+from app.core.security import decode_access_token
+from app.db.base import AsyncSessionLocal
 
 # ---- 每个 WebSocket 连接一份上下文（原样搬自 chat.py）----
 cvar_client_addr = contextvars.ContextVar("client_addr", default=None)
@@ -77,3 +80,22 @@ async def room_users(chat_info: dict, pool):
     users = await pool.smembers(cvar_tenant.get() + ":users")
     print(len(users))
     return users
+
+
+async def authenticate_ws(websocket, chat_info: dict) -> int | None:
+    """握手鉴权：token 有效且是房间成员才返回 user_id，否则 None。
+
+    独立自建 DB 会话（不依赖请求级依赖），供 accept 之前调用。
+    """
+    token = websocket.query_params.get("token")
+    payload = decode_access_token(token) if token else None
+    if payload is None:
+        return None
+    try:
+        user_id = int(payload["sub"])
+    except (KeyError, TypeError, ValueError):
+        return None
+    async with AsyncSessionLocal() as db:
+        if not await is_room_member(db, chat_info["room"], user_id):
+            return None
+    return user_id

@@ -9,6 +9,7 @@ from fastapi import APIRouter, Depends
 from starlette.websockets import WebSocket
 
 from app.chat.ws.connection import (
+    authenticate_ws,
     build_tenant,
     chat_info_vars,
     cvar_chat_info,
@@ -28,6 +29,12 @@ async def websocket_endpoint(
     # 计算租户 ID 并写入当前连接的上下文（原行为）
     cvar_tenant.set(build_tenant(websocket, chat_info))
     cvar_chat_info.set(chat_info)
+
+    # W3 Day1：握手鉴权（token 有效 + 房间成员），不通过直接拒绝（客户端 403）
+    user_id = await authenticate_ws(websocket, chat_info)
+    if user_id is None:
+        await websocket.close()   # accept 之前关闭 → 握手被拒
+        return
 
     # 校验能否进入房间
     verified = await verify_user_for_room(chat_info)
