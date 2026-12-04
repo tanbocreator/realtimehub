@@ -61,3 +61,27 @@ def test_cache_miss_reads_db_and_writes_cache():
     assert json.loads(cached)["name"] == "测试商铺"      # 缓存已写入
     assert second["name"] == "测试商铺"
     assert calls_after_second == 1                      # 第二次命中缓存，不再查库
+
+
+def test_missing_shop_caches_empty_string_and_skips_db():
+    """不存在的 shop：首次回源查库，写入空串缓存；再次请求不再查库（防穿透）。"""
+
+    async def go():
+        redis = aioredis.from_url(_redis_url(), decode_responses=True)
+        await redis.delete("shop:cache:93002", "shop:lock:93002")
+        try:
+            db = FakeDb(None)                       # 数据库里没有这条
+            first = await get_shop_detail(93002, db, redis)
+            assert first is None
+            assert await redis.get("shop:cache:93002") == ""   # 空值缓存
+            ttl = await redis.ttl("shop:cache:93002")
+            assert 0 < ttl <= 60
+            calls_after_first = db.calls
+            second = await get_shop_detail(93002, db, redis)
+            assert second is None
+            assert db.calls == calls_after_first    # 第二次没查库
+        finally:
+            await redis.delete("shop:cache:93002", "shop:lock:93002")
+            await redis.aclose()
+
+    asyncio.run(go())
