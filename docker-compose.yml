@@ -6,7 +6,7 @@
 #   docker compose stop      停止（不删除容器/数据）
 
 services:
-  # ===== 聊天应用（Day 7 起入口为 app/main.py：FastAPI + WebSocket + Redis Streams）=====
+  # ===== 聊天应用（入口 app/main.py：FastAPI + WebSocket + Redis Streams + MySQL）=====
   chat:
     build:
       context: .              # 用本目录的 Dockerfile 构建镜像
@@ -25,11 +25,15 @@ services:
     environment:
       - REDIS_HOST=redis      # 容器里连 Redis 用"服务名"，不是 localhost（容器内 localhost 是容器自己）
       - REDIS_PORT=6379
+      # 容器里连 MySQL 同样用服务名 mysql:3306（宿主机端口 3307 只用于本机开发/迁移）
+      - DATABASE_URL=mysql+aiomysql://app:apppass@mysql:3306/realtimehub
     volumes:
       - .:/code               # 把仓库目录挂载进容器：改宿主机代码 + uvicorn reload = 热重载
     depends_on:
       redis:
         condition: service_healthy   # 等 Redis 健康检查通过再启动 chat
+      mysql:
+        condition: service_healthy   # 等 MySQL 健康检查通过再启动 chat（W2 Day3 起需要）
 
   # ===== Redis 7：聊天消息存储（Streams）=====
   redis:

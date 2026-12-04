@@ -1,7 +1,7 @@
-"""RealtimeHub 应用入口（W2 Day1：连接池改为 lifespan 管理）。
+"""RealtimeHub 应用入口（W2 Day3：挂载认证域）。
 
-职责：创建 FastAPI 应用、生命周期（启动建 Redis 连接池 / 关闭释放）、
-中间件，并挂载各业务域的路由。
+职责：创建 FastAPI 应用、生命周期（Redis 连接池）、中间件，
+并挂载各业务域的路由。
 
 启动方式（容器内）：
     uvicorn app.main:app --host 0.0.0.0 --port 9080 --reload
@@ -12,6 +12,7 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI
 from starlette.middleware.base import BaseHTTPMiddleware
 
+from app.auth.router import router as auth_router
 from app.chat.router import router as chat_pages_router
 from app.chat.ws.endpoint import router as ws_router
 from app.core.config import REDIS_HOST, REDIS_PORT
@@ -48,7 +49,7 @@ except ImportError:  # pragma: no cover
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    """应用生命周期：启动时建一次 Redis 连接池，关闭时释放（W2 Day1 修复 TODO）。"""
+    """应用生命周期：启动时建一次 Redis 连接池，关闭时释放。"""
     # Startup
     try:
         await init_redis_pool()
@@ -65,9 +66,9 @@ def create_app() -> FastAPI:
     """应用工厂：创建应用并装配中间件与各业务域路由。"""
     app = FastAPI(title="RealtimeHub", lifespan=lifespan)
     app.add_middleware(CustomHeaderMiddleware)   # 保留原自定义响应头行为
-    app.include_router(chat_pages_router)        # 页面：/ 与 /moderator
+    app.include_router(auth_router)              # 认证：/api/v1/auth/*
+    app.include_router(chat_pages_router)        # 页面 + 历史消息 API
     app.include_router(ws_router)                # WebSocket：/ws 与 /ws/moderator
-    # TODO(W2 Day3): include_router(auth.router) 等后续域的聚合
     return app
 
 
