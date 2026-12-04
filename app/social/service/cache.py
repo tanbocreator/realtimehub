@@ -9,7 +9,7 @@ from app.social.models import Shop
 NULL_TTL = 60               # 防穿透：不存在的 id 缓存空值 60 秒
 LOCK_TTL = 10               # 防击穿：重建互斥锁 10 秒
 LOCK_RETRY_INTERVAL = 0.05  # 未抢到锁：重试间隔 50ms
-LOCK_RETRY_TIMEOUT = 1.0    # 未抢到锁：最长等待 1 秒
+LOCK_RETRY_TIMEOUT = 9.0    # 未抢到锁：最长等待 9 秒（接近锁 TTL，慢回源时也不会集体降级）
 
 
 def _cache_ttl() -> int:

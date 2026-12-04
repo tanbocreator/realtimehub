@@ -138,3 +138,31 @@ def test_cache_ttl_is_randomized():
         assert len(set(ttls)) > 1        # 5 个 TTL 不应全相同（随机生效）
 
     asyncio.run(go())
+
+
+class VerySlowFakeDb(FakeDb):
+    """回源 1.2 秒：超过 1 秒的旧等待上限，验证慢回源下仍然只查库一次。"""
+
+    async def get(self, model, pk):
+        await asyncio.sleep(1.2)
+        return await super().get(model, pk)
+
+
+def test_slow_source_beyond_one_second_still_single_flight():
+    """回源 >1 秒时，等待方不应提前降级各自查库（spec：数据库只被查 1 次）。"""
+
+    async def go():
+        redis = aioredis.from_url(_redis_url(), decode_responses=True)
+        await redis.delete("shop:cache:93004", "shop:lock:93004")
+        try:
+            db = VerySlowFakeDb(FakeShop(93004))
+            results = await asyncio.gather(
+                *[get_shop_detail(93004, db, redis) for _ in range(5)]
+            )
+            assert all(r and r["id"] == 93004 for r in results)
+            assert db.calls == 1
+        finally:
+            await redis.delete("shop:cache:93004", "shop:lock:93004")
+            await redis.aclose()
+
+    asyncio.run(go())
