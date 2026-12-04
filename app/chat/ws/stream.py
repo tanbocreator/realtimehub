@@ -7,6 +7,8 @@ from starlette.websockets import WebSocket, WebSocketDisconnect
 from websockets.exceptions import ConnectionClosedError, ConnectionClosedOK
 
 from app.core.redis import get_redis_pool
+from app.chat.models import Message
+from app.db.base import AsyncSessionLocal
 from app.chat.ws.connection import (
     add_room_user,
     cvar_chat_info,
@@ -128,6 +130,17 @@ async def ws_recieve(websocket: WebSocket, chat_info: dict):
                 id="*",
                 maxlen=STREAM_MAX_LEN,
             )
+
+            # W2 Day4：同步落库，先保证消息不丢（W4 再改成异步消费者）
+            async with AsyncSessionLocal() as db:
+                db.add(
+                    Message(
+                        room_id=chat_info["room"],
+                        username=chat_info["username"],
+                        content=str(data["msg"]),
+                    )
+                )
+                await db.commit()
         except WebSocketDisconnect:
             await remove_room_user(chat_info, pool)
             await announce(pool, chat_info, "disconnected")

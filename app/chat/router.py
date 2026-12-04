@@ -1,12 +1,14 @@
-"""聊天域页面路由：/（聊天页）与 /moderator（管理员页）。
-
-原样搬自 chat.py（W1 Day 7）；页面行为不变。
-"""
+"""聊天域路由：页面（/、/moderator）+ 历史消息 API（W2 Day4）。"""
 import os
 import socket
 
-from fastapi import APIRouter, Request
+from fastapi import APIRouter, Depends, Request
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
 from starlette.templating import Jinja2Templates
+
+from app.chat.models import Message
+from app.db.deps import get_db
 
 # 页面模板（相对仓库根目录的 templates/ 查找）
 router = APIRouter()
@@ -41,7 +43,7 @@ def get_local_ip():
 
 @router.get("/")
 async def chat_page(request: Request):
-    """聊天页面：返回 templates/chat.html（原 / 路由行为不变）。"""
+    """聊天页面（原 / 路由行为不变）。"""
     return templates.TemplateResponse("chat.html",
                                       {"request": request,
                                        "ip": get_local_ip(),
@@ -50,8 +52,41 @@ async def chat_page(request: Request):
 
 @router.get("/moderator")
 async def moderator_page(request: Request):
-    """管理员页面：返回 templates/moderator_chat.html（原 /moderator 行为不变）。"""
+    """管理员页面（原 /moderator 行为不变）。"""
     return templates.TemplateResponse("moderator_chat.html",
                                       {"request": request,
                                        "ip": get_local_ip(),
                                        "port": PORT})
+
+
+@router.get("/api/v1/chat/rooms/{room}/messages")
+async def list_messages(
+    room: str,
+    limit: int = 20,
+    before_id: int | None = None,
+    db: AsyncSession = Depends(get_db),
+):
+    """历史消息分页（W2 Day4）：从 MySQL 读，按 id 倒序。
+
+    - limit：返回条数（1~100，默认 20）
+    - before_id：游标翻页（取 id 小于它的更早消息）
+    """
+    stmt = (
+        select(Message)
+        .where(Message.room_id == room)
+        .order_by(Message.id.desc())
+        .limit(min(max(limit, 1), 100))
+    )
+    if before_id is not None:
+        stmt = stmt.where(Message.id < before_id)
+    rows = (await db.scalars(stmt)).all()
+    return [
+        {
+            "id": m.id,
+            "room": m.room_id,
+            "username": m.username,
+            "msg": m.content,
+            "created_at": m.created_at.isoformat() if m.created_at else None,
+        }
+        for m in rows
+    ]
