@@ -1,36 +1,31 @@
-import os
+"""RealtimeHub 聊天应用入口（Day 6 状态）。
+
+Day 6：WebSocket 逻辑已拆到 app/chat/ws/：
+  - connection.py  连接管理（contextvars / 租户计算 / 房间用户集合 / 入场校验）
+  - stream.py      Redis Stream 读写（公告 / 历史回放 / 收发消息）
+  - endpoint.py    WS 握手入口（/ws 与 /ws/moderator，APIRouter 形式）
+
+本文件暂保留：应用创建、lifespan（启动期 Redis 连接池）、中间件、
+页面路由（/ 与 /moderator）、启动入口。
+Day 7 会把剩余内容迁入 app/main.py 并删除本文件。
+"""
 import asyncio
-from redis import asyncio as aioredis
-import uvloop
+import os
 import socket
-import uuid
-import contextvars
 from contextlib import asynccontextmanager
-from fastapi import FastAPI, Depends, Request
-from starlette.staticfiles import StaticFiles
-from starlette.templating import Jinja2Templates
+
+import uvloop
+from fastapi import FastAPI, Request
+from redis import asyncio as aioredis
 from starlette.middleware.base import BaseHTTPMiddleware
-from starlette.websockets import WebSocket, WebSocketDisconnect
+from starlette.templating import Jinja2Templates
 
-from websockets.exceptions import ConnectionClosedError, ConnectionClosedOK
-from redis.exceptions import ConnectionError as ServerConnectionClosedError
-
-# 配置与 Redis 连接池已搬到 app/core（Day 5）；chat.py 只负责运行逻辑
+from app.chat.ws.connection import cvar_redis
+from app.chat.ws.endpoint import router as ws_router
 from app.core.config import REDIS_HOST, REDIS_PORT
-from app.core.redis import get_redis_pool
 
-XREAD_TIMEOUT = 0
-XREAD_COUNT = 100
-NUM_PREVIOUS = 30
-STREAM_MAX_LEN = 1000
-ALLOWED_ROOMS = ['chat:1', 'chat:2', 'chat:3']
 PORT = 9080
 HOST = "0.0.0.0"
-
-cvar_client_addr = contextvars.ContextVar('client_addr', default=None)
-cvar_chat_info = contextvars.ContextVar('chat_info', default=None)
-cvar_tenant = contextvars.ContextVar('tenant', default=None)
-cvar_redis = contextvars.ContextVar('redis', default=None)
 
 
 class CustomHeaderMiddleware(BaseHTTPMiddleware):
@@ -46,6 +41,7 @@ class CustomHeaderMiddleware(BaseHTTPMiddleware):
 
 
 asyncio.set_event_loop_policy(uvloop.EventLoopPolicy())
+
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
@@ -71,8 +67,11 @@ async def lifespan(app: FastAPI):
         await redis.aclose()
         print("closed connection Redis on ", REDIS_HOST, REDIS_PORT)
 
+
 app = FastAPI(lifespan=lifespan)
 app.add_middleware(CustomHeaderMiddleware)
+# Day 6：WebSocket 路由从 app/chat/ws/endpoint.py 挂载（与原先 @app.websocket 等价）
+app.include_router(ws_router)
 templates = Jinja2Templates(directory="templates")
 
 
@@ -99,250 +98,6 @@ def get_local_ip():
     return ip
 
 
-async def get_chat_history():
-    pass
-
-
-async def ws_send_moderator(websocket: WebSocket, chat_info: dict):
-    """
-    wait for new items on chat stream and
-    send data from server to client over a WebSocket
-
-    :param websocket:
-    :type websocket:
-    :param chat_info:
-    :type chat_info:
-    """
-    pool = await get_redis_pool()
-    streams = chat_info['room'].split(',')
-    latest_ids = {stream: '$' for stream in streams}
-    ws_connected = True
-    print(streams, latest_ids)
-    while pool and ws_connected:
-        try:
-            events = await pool.xread(
-                streams=latest_ids,
-                count=XREAD_COUNT,
-                block=5000  # Block for 5 seconds waiting for new messages
-            )
-            for stream, messages in events:
-                for e_id, e in messages:
-                    e['e_id'] = e_id
-                    await websocket.send_json(e)
-        except ConnectionClosedError:
-            ws_connected = False
-
-        except ConnectionClosedOK:
-            ws_connected = False
-
-
-async def ws_send(websocket: WebSocket, chat_info: dict):
-    """
-    wait for new items on chat stream and
-    send data from server to client over a WebSocket
-
-    :param websocket:
-    :type websocket:
-    :param chat_info:
-    :type chat_info:
-    """
-    pool = await get_redis_pool()
-    stream_key = cvar_tenant.get() + ":stream"
-    latest_ids = {stream_key: '$'}
-    ws_connected = True
-    first_run = True
-    while pool and ws_connected:
-        try:
-            if first_run:
-                # fetch some previous chat history
-                events = await pool.xrevrange(
-                    name=stream_key,
-                    count=NUM_PREVIOUS,
-                    min='-',
-                    max='+'
-                )
-                first_run = False
-                events.reverse()
-                for e_id, e in events:
-                    e['e_id'] = e_id
-                    await websocket.send_json(e)
-            else:
-                events = await pool.xread(
-                    streams=latest_ids,
-                    count=XREAD_COUNT,
-                    block=5000  # Block for 5 seconds waiting for new messages
-                )
-                for stream, messages in events:
-                    for e_id, e in messages:
-                        e['e_id'] = e_id
-                        await websocket.send_json(e)
-                        latest_ids = {stream_key: e_id}
-            #print('################contextvar ', cvar_tenant.get())
-        except ConnectionClosedError:
-            ws_connected = False
-
-        except ConnectionClosedOK:
-            ws_connected = False
-
-        except ServerConnectionClosedError:
-            print('redis server connection closed')
-            return
-    await pool.aclose()
-
-
-async def ws_recieve(websocket: WebSocket, chat_info: dict):
-    """
-    receive json data from client over a WebSocket, add messages onto the
-    associated chat stream
-
-    :param websocket:
-    :type websocket:
-    :param chat_info:
-    :type chat_info:
-    """
-
-    ws_connected = False
-    pool = await get_redis_pool()
-    added = await add_room_user(chat_info, pool)
-
-    if added:
-        await announce(pool, chat_info, 'connected')
-        ws_connected = True
-    else:
-        print('duplicate user error')
-
-    while ws_connected:
-        try:
-            data = await websocket.receive_json()
-            #print(data)
-            if type(data) == list and len(data):
-                data = data[0]
-            fields = {
-                'uname': chat_info['username'],
-                'msg': data['msg'],
-                'type': 'comment',
-                'room': chat_info['room']
-            }
-            await pool.xadd(
-                name=cvar_tenant.get() + ":stream",
-                fields=fields,
-                id='*',
-                maxlen=STREAM_MAX_LEN
-            )
-            #print('################contextvar ', cvar_tenant.get())
-        except WebSocketDisconnect:
-            await remove_room_user(chat_info, pool)
-            await announce(pool, chat_info, 'disconnected')
-            ws_connected = False
-
-        except ServerConnectionClosedError:
-            print('redis server connection closed')
-            return
-
-        except ConnectionRefusedError:
-            print('redis server connection closed')
-            return
-
-    await pool.aclose()
-
-
-async def add_room_user(chat_info: dict, pool):
-    #added = await pool.sadd(chat_info['room']+":users", chat_info['username'])
-    added = await pool.sadd(cvar_tenant.get()+":users", cvar_chat_info.get()['username'])
-    return added
-
-
-async def remove_room_user(chat_info: dict, pool):
-    #removed = await pool.srem(chat_info['room']+":users", chat_info['username'])
-    removed = await pool.srem(cvar_tenant.get()+":users", cvar_chat_info.get()['username'])
-    return removed
-
-
-async def room_users(chat_info: dict, pool):
-    #users = await pool.smembers(chat_info['room']+":users")
-    users = await pool.smembers(cvar_tenant.get()+":users")
-    print(len(users))
-    return users
-
-
-async def announce(pool, chat_info: dict, action: str):
-    """
-    add an announcement event onto the redis chat stream
-    """
-    users = await room_users(chat_info, pool)
-    fields = {
-        'msg': f"{chat_info['username']} {action}",
-        'action': action,
-        'type': 'announcement',
-        'users': ", ".join(users),
-        'room': chat_info['room']
-    }
-    #print(fields)
-
-    await pool.xadd(
-        name=cvar_tenant.get() + ":stream",
-        fields=fields,
-        id='*',
-        maxlen=STREAM_MAX_LEN
-    )
-
-
-async def chat_info_vars(username: str = None, room: str = None):
-    """
-    URL parameter info needed for a user to participate in a chat
-    :param username:
-    :type username:
-    :param room:
-    :type room:
-    """
-    if username is None and room is None:
-        return {"username": str(uuid.uuid4()), "room": 'chat:1'}
-    return {"username": username, "room": room}
-
-
-@app.websocket("/ws")
-async def websocket_endpoint(websocket: WebSocket,
-                             chat_info: dict = Depends(chat_info_vars)):
-    #print('request.hostname', websocket.url.hostname)
-    tenant_id = ":".join([websocket.url.hostname.replace('.', '_'),
-                          chat_info['room']])
-    cvar_tenant.set(tenant_id)
-    cvar_chat_info.set(chat_info)
-
-
-    # check the user is allowed into the chat room
-    verified = await verify_user_for_room(chat_info)
-    # open connection
-    await websocket.accept()
-    if not verified:
-
-        print('failed verification')
-        print(chat_info)
-        await websocket.close()
-    else:
-
-        # spin up coro's for inbound and outbound communication over the socket
-        await asyncio.gather(ws_recieve(websocket, chat_info),
-                             ws_send(websocket, chat_info))
-
-
-@app.websocket("/ws/moderator")
-async def websocket_moderator_endpoint(websocket: WebSocket,
-                             chat_info: dict = Depends(chat_info_vars)):
-    # check the user is allowed into the chat room
-    # verified = await verify_user_for_room(chat_info)
-    # open connection
-
-    if not chat_info['username'] == 'moderator':
-        print('failed verification')
-        await websocket.close()
-        return
-
-    await websocket.accept()
-    # spin up coro's for inbound and outbound communication over the socket
-    await asyncio.gather(ws_send_moderator(websocket, chat_info))
-
-
 @app.get("/")
 async def get(request: Request):
     return templates.TemplateResponse("chat.html",
@@ -359,30 +114,8 @@ async def get(request: Request):
                                        "port": PORT})
 
 
-async def verify_user_for_room(chat_info):
-    verified = True
-    pool = await get_redis_pool()
-    if not pool:
-        print('Redis connection failure')
-        return False
-    # check for duplicated user names
-    already_exists = await pool.sismember(cvar_tenant.get()+":users", cvar_chat_info.get()['username'])
-    if already_exists:
-        print(chat_info['username'] +' user already_exists in ' + chat_info['room'])
-        verified = False
-    # check for restricted names
-
-    # check for restricted rooms
-    # check for non existent rooms
-    # whitelist rooms
-    if not chat_info['room'] in ALLOWED_ROOMS:
-        verified = False
-    await pool.aclose()
-    return verified
-
-
 if __name__ == "__main__":
     import uvicorn
     print(dir(app))
     print(app.url_path_for('websocket_endpoint'))
-    uvicorn.run('chat:app', host=HOST, port=PORT, log_level='info', reload=True)#, uds='uvicorn.sock')
+    uvicorn.run('chat:app', host=HOST, port=PORT, log_level='info', reload=True)
