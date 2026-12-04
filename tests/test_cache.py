@@ -85,3 +85,32 @@ def test_missing_shop_caches_empty_string_and_skips_db():
             await redis.aclose()
 
     asyncio.run(go())
+
+
+class SlowFakeDb(FakeDb):
+    """回源慢 20ms：放大并发窗口，验证只有一个请求重建缓存。"""
+
+    async def get(self, model, pk):
+        await asyncio.sleep(0.02)
+        return await super().get(model, pk)
+
+
+def test_concurrent_misses_only_one_db_query():
+    """20 个并发 miss：互斥锁保证数据库只被查 1 次，锁事后释放。"""
+
+    async def go():
+        redis = aioredis.from_url(_redis_url(), decode_responses=True)
+        await redis.delete("shop:cache:93003", "shop:lock:93003")
+        try:
+            db = SlowFakeDb(FakeShop(93003))
+            results = await asyncio.gather(
+                *[get_shop_detail(93003, db, redis) for _ in range(20)]
+            )
+            assert all(r and r["id"] == 93003 for r in results)
+            assert db.calls == 1                                # 互斥锁：只回源一次
+            assert await redis.exists("shop:lock:93003") == 0   # 锁已释放
+        finally:
+            await redis.delete("shop:cache:93003", "shop:lock:93003")
+            await redis.aclose()
+
+    asyncio.run(go())
