@@ -17,7 +17,9 @@ from app.chat.ws.connection import (
 XREAD_TIMEOUT = 0
 XREAD_COUNT = 100
 NUM_PREVIOUS = 30
-STREAM_MAX_LEN = 1000
+# Stream 保留上限：消费者停机期间消息只在 Stream 缓冲，
+# 1000 在长时间停机/高流量下会被裁剪造成永久丢失，提高到 10 万
+STREAM_MAX_LEN = 100_000
 
 
 async def get_chat_history():

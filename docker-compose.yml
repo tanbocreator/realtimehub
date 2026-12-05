@@ -60,6 +60,10 @@ services:
     image: redis:7
     container_name: realtimehub-redis
     restart: unless-stopped
+    # W4 审查修复：AOF 持久化 + 命名卷，容器重建不丢 Stream/Set/ZSET
+    command: ["redis-server", "--appendonly", "yes"]
+    volumes:
+      - redis_data:/data
     ports:
       - "127.0.0.1:6379:6379" # 只绑 127.0.0.1：仅虚拟机内部可访问，不对局域网开放
     healthcheck:
@@ -93,3 +97,4 @@ services:
 # 具名数据卷（由 Docker 管理，实际路径 /var/lib/docker/volumes/realtimehub_mysql_data）
 volumes:
   mysql_data:
+  redis_data:
