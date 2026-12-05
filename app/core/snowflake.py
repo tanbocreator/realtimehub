@@ -3,7 +3,10 @@
 为什么不用数据库自增 ID：
 - 自增依赖单库写入，分库/多实例会冲突；雪花在应用侧生成、全局唯一
 - 数值按时间趋势递增，天然适合做订单号（便于按时间范围检索/分片）
+
+多进程部署：每个进程/实例必须通过环境变量 SNOWFLAKE_MACHINE_ID 使用不同机器号。
 """
+import os
 import threading
 import time
 
@@ -14,6 +17,9 @@ SEQUENCE_BITS = 12
 MACHINE_ID_BITS = 10
 MAX_SEQUENCE = (1 << SEQUENCE_BITS) - 1
 MAX_MACHINE_ID = (1 << MACHINE_ID_BITS) - 1
+MACHINE_SHIFT = SEQUENCE_BITS
+# 时钟回拨容忍上限：超过则报错（避免生成重复 ID 或长时间阻塞）
+CLOCK_BACK_LIMIT_MS = 5_000
 
 
 class Snowflake:
@@ -28,12 +34,21 @@ class Snowflake:
         self._last_ms = -1
         self._lock = threading.Lock()
 
+    @classmethod
+    def from_env(cls) -> "Snowflake":
+        """从环境变量 SNOWFLAKE_MACHINE_ID 读取机器号（多实例部署必须互不相同）。"""
+        return cls(machine_id=int(os.getenv("SNOWFLAKE_MACHINE_ID", "1")))
+
     def next_id(self) -> int:
         """生成下一个 ID（单调递增、全局唯一）。"""
         with self._lock:
             now = int(time.time() * 1000)
             if now < self._last_ms:
-                # 简单时钟回拨自愈：按上一毫秒继续（生产可告警）
+                back = self._last_ms - now
+                if back > CLOCK_BACK_LIMIT_MS:
+                    # 大幅回拨：直接失败（调用方可降级/告警），避免重复 ID
+                    raise RuntimeError(f"clock moved backwards by {back}ms")
+                # 小回拨：按上一毫秒继续（最多 4096 个序列）
                 now = self._last_ms
             if now == self._last_ms:
                 self._sequence = (self._sequence + 1) & MAX_SEQUENCE
@@ -47,13 +62,13 @@ class Snowflake:
             self._last_ms = now
             return (
                 ((now - self._epoch_ms) << (MACHINE_ID_BITS + SEQUENCE_BITS))
-                | (self._machine_id << SEQUENCE_BITS)
+                | (self._machine_id << MACHINE_SHIFT)
                 | self._sequence
             )
 
 
-# 进程级默认生成器（订单号用）
-_default = Snowflake(machine_id=1)
+# 进程级默认生成器（机器号来自环境变量；单进程开发默认 1）
+_default = Snowflake.from_env()
 
 
 def next_order_id() -> int:

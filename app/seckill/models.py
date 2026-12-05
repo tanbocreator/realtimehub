@@ -1,4 +1,5 @@
 """秒杀域 ORM 模型（W5 Day1）：voucher / seckill_voucher / order。"""
+from decimal import Decimal
 from datetime import datetime
 
 from sqlalchemy import (
@@ -23,7 +24,7 @@ class Voucher(Base):
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
     shop_id: Mapped[int | None] = mapped_column(Integer, index=True, nullable=True)
     title: Mapped[str] = mapped_column(String(100), nullable=False)
-    price: Mapped[float] = mapped_column(Numeric(10, 2), default=0, nullable=False)
+    price: Mapped[Decimal] = mapped_column(Numeric(10, 2), default=0, nullable=False)
     stock: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
     # 0 普通券 / 1 秒杀券
     type: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
