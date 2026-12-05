@@ -36,6 +36,25 @@ services:
       mysql:
         condition: service_healthy   # 等 MySQL 健康检查通过再启动 chat（W2 Day3 起需要）
 
+  # ===== 聊天消息异步落库消费者（W4 Day4：复用 chat 镜像，代码经 volume 挂载）=====
+  chat-consumer:
+    image: realtimehub-chat:latest
+    container_name: realtimehub-chat-consumer
+    command: ["python", "-u", "-m", "app.chat.consumer"]
+    restart: unless-stopped
+    environment:
+      - REDIS_HOST=redis
+      - REDIS_PORT=6379
+      - DATABASE_URL=mysql+aiomysql://app:apppass@mysql:3306/realtimehub
+      - JWT_SECRET=${JWT_SECRET:-}
+    volumes:
+      - .:/code
+    depends_on:
+      redis:
+        condition: service_healthy
+      mysql:
+        condition: service_healthy
+
   # ===== Redis 7：聊天消息存储（Streams）=====
   redis:
     image: redis:7

@@ -9,6 +9,7 @@ from datetime import datetime
 
 from sqlalchemy import (
     BigInteger,
+    Index,
     DateTime,
     Integer,
     String,
@@ -56,11 +57,17 @@ class Message(Base):
     """
 
     __tablename__ = "message"
+    # 消费者组幂等键：同一房间同一 Stream 事件只能落一行（历史行 e_id 为 NULL）
+    __table_args__ = (
+        Index("uq_message_room_eid", "room_id", "e_id", unique=True),
+    )
 
     id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True)
     room_id: Mapped[str] = mapped_column(String(100), index=True, nullable=False)
     username: Mapped[str] = mapped_column(String(50), index=True, nullable=False)
     content: Mapped[str] = mapped_column(Text, nullable=False)
+    # 源 Stream 事件 ID（W4 Day4 起由消费者写入；历史数据为 NULL）
+    e_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
     created_at: Mapped[datetime] = mapped_column(
         DateTime, index=True, server_default=func.now(), nullable=False
     )
