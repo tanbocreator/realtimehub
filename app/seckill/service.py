@@ -2,6 +2,7 @@
 from datetime import datetime
 from pathlib import Path
 
+from sqlalchemy import update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -87,11 +88,16 @@ async def seckill(voucher_id: int, user_id: int, db: AsyncSession, redis) -> dic
         status="created",
     )
     try:
-        voucher = await db.get(Voucher, voucher_id)
-        if voucher is None:
-            raise NotActive()
-        # Task3 先普通扣减；Task4 改为乐观锁条件扣减
-        voucher.stock = (voucher.stock or 0) - 1
+        # 乐观锁：只有 DB 里 stock>0 才能扣减（rowcount=0 表示已无库存）
+        result = await db.execute(
+            update(Voucher)
+            .where(Voucher.id == voucher_id, Voucher.stock > 0)
+            .values(stock=Voucher.stock - 1)
+        )
+        if result.rowcount == 0:
+            # Redis 与 DB 不一致（DB 已无货）：视为售罄
+            # （补偿由外层 except SeckillError 统一执行一次，避免双重补偿）
+            raise SoldOut()
         db.add(order)
         await db.commit()
     except IntegrityError:
