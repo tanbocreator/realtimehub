@@ -75,3 +75,22 @@ scenarios:
 - 锁的误删问题（cli 手动复现）→ `core/lock.py` 两版演进（SET NX EX → Lua 安全释放）；W3 的 shop:lock 升级
 - Lua 校验通过后改 `XADD stream.orders`，接口毫秒返回；`order_consumer` 消费者组异步写 MySQL
 - 1000 并发对比同步版 vs 异步版响应时间；kill 消费者重启补偿
+
+
+---
+
+## 补记（W5 审查后修复，2026-12-05）
+
+独立审查 7 项 Important，一轮修复（测试 70 → **77 passed**）：
+
+| # | 问题 | 修复 | 验证 |
+|---|---|---|---|
+| 1 | NOSCRIPT 回退是死代码（redis-py 异常消息不含 "NOSCRIPT"，Redis 重启后秒杀永久 500） | 改捕获 `NoScriptError` 异常类型；脚本内容模块级缓存 | `test_noscript_fallback_reloads_script`（实测 SCRIPT FLUSH 后自动恢复） |
+| 2 | 雪花机器号硬编码 1，多进程订单号碰撞 | `Snowflake.from_env()`（`SNOWFLAKE_MACHINE_ID`）；compose chat=1 / consumer=2 | 位布局断言 + env 测试 |
+| 3 | 补偿不分原因：rowcount=0 时 INCR 让 Redis 库存永不归零；唯一冲突时撤销了合法已购标记 | 按原因分补偿：DB 售罄→**对齐 Redis 为 0**；已有订单冲突→**只回库存、保留标记**；瞬态错误→完整补偿 | 3 个补偿测试（含 Integrity 场景） |
+| 4 | 库存 key 缺失被当售罄（410） | Lua 返回 **-3**，服务映射 **503**；seed 增加活动期 TTL | Lua 语义测试 + 503 路由测试 |
+| 5 | 补偿失败不可观测/rollback 未保护/取消信号不补偿 | `logger.exception` 带 key/user；`_safe_rollback`；捕获 `CancelledError` 补偿后重抛 | 取消补偿测试 |
+| 6 | 时钟大幅回拨时锁内忙等阻塞事件循环 | 回拨 >5s 直接抛错（小回拨按上一毫秒继续） | 时钟回拨测试 |
+| 7 | `order_id` 为 JSON number，超出 JS 安全整数 | 改为**字符串**返回 | 接口测试断言字符串+数字格式 |
+
+**裁定**：rowcount=0 的对齐语义、Integrity 保留标记属于对计划的修正（计划原为统一 INCR+SREM）；`SNOWFLAKE_MACHINE_ID` 在 W6 增加 worker 时必须分配新值；仍遗留：`utcnow` 弃用（3.12）、时间窗每请求查库（W7 缓存）、seed 清空已购集合与 DB 订单的演示性不一致、测试独立库等。
