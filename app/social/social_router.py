@@ -6,6 +6,7 @@ from app.auth.deps import get_current_user
 from app.auth.models import User
 from app.core.redis import get_redis_pool
 from app.db.deps import get_db
+from app.social.service.follow_service import common_follows, follow, unfollow
 from app.social.service.like_service import blog_like_ranking, like_blog, unlike_blog
 
 router = APIRouter(tags=["social"])
@@ -50,3 +51,35 @@ async def likes(blog_id: int, top: int = 10):
         blog_id, get_redis_pool(), top=min(max(top, 1), 100)
     )
     return {"ranking": ranking}
+
+
+@router.post("/api/v1/follows/{target_id}", status_code=204)
+async def follow_user(
+    target_id: int,
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    """关注某人（需登录）；自关注返回 400。"""
+    try:
+        await follow(user.id, target_id, db, get_redis_pool())
+    except ValueError:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST, detail="cannot follow yourself"
+        )
+
+
+@router.delete("/api/v1/follows/{target_id}", status_code=204)
+async def unfollow_user(
+    target_id: int,
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    """取关（需登录）。"""
+    await unfollow(user.id, target_id, db, get_redis_pool())
+
+
+@router.get("/api/v1/follows/{other_id}/common")
+async def common(other_id: int, user: User = Depends(get_current_user)):
+    """共同关注（需登录）：SINTER 两个集合，排除本人。"""
+    result = await common_follows(user.id, other_id, get_redis_pool())
+    return {"common": result}
