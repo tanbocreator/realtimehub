@@ -16,6 +16,7 @@ from app.auth.router import router as auth_router
 from app.chat.router import router as chat_pages_router
 from app.social.router import router as social_router
 from app.social.social_router import router as social_api_router
+from app.seckill.router import router as seckill_api_router
 from app.chat.ws.endpoint import router as ws_router
 from app.core.config import REDIS_HOST, REDIS_PORT
 from app.core.redis import close_redis_pool, init_redis_pool
@@ -73,6 +74,7 @@ def create_app() -> FastAPI:
     app.include_router(ws_router)                # WebSocket：/ws 与 /ws/moderator
     app.include_router(social_router)   # 社交域：/api/v1/shops
     app.include_router(social_api_router)   # 社交：/api/v1/blogs*、/api/v1/follows*
+    app.include_router(seckill_api_router)   # 秒杀：/api/v1/vouchers/seckill/*
     return app
 
 

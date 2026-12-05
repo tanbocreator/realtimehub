@@ -23,7 +23,7 @@ async def main():
             db.add(voucher)
             await db.commit()
             await db.refresh(voucher)
-            now = datetime.now()
+            now = datetime.utcnow()
             db.add(
                 SeckillVoucher(
                     voucher_id=voucher.id,
