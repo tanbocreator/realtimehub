@@ -15,6 +15,7 @@ from app.db.base import Base
 import app.auth.models  # noqa: F401
 import app.chat.models  # noqa: F401
 import app.social.models  # noqa: F401
+import app.seckill.models  # noqa: F401
 
 config = context.config
 if config.config_file_name is not None:
