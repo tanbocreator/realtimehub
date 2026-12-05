@@ -71,3 +71,19 @@ pytest：23 passed（18 + 5）
 ## 六、明日预告（W3 Day 2 · 缓存基础）
 
 Cache Aside：`GET /api/v1/shops/{id}` 先查缓存、miss 回源库并写缓存——然后用 4 条演进提交依次加上穿透/击穿/雪崩防护。
+
+
+---
+
+## 补记（W3 收尾 · 审查后安全修复，2026-12-05）
+
+独立审查后补齐了三处安全/一致性问题（全部先红后绿）：
+
+1. **Stream key 统一**：从 `{主机名}:{房间}:stream` 改为 **`{房间}:stream`**（如 `chat:1:stream`），在线用户集合同理 `{房间}:users`。
+   - 好处：不同方式访问（IP/localhost）的用户进同一房间能看到彼此；管理员能读到用户消息。
+2. **`/ws/moderator` 鉴权**：必须带 token 且账号昵称为 `moderator`，房间限定白名单（chat:1/2/3）。此前任何人可无鉴权读取任意 stream。
+   - 角色表（role 列）留到 W4；当前用昵称做最小管理员标识。
+3. **历史消息接口鉴权**：`GET /api/v1/chat/rooms/{room}/messages` 需要 `Authorization: Bearer <JWT>` 且为房间成员（401/403）。
+   - 新增 `app/auth/deps.py` 的 `get_current_user` 依赖，后续所有需要登录的 REST 接口复用。
+
+**实测**：管理员实时收到用户消息 ✓；Redis 中新 key 为 `chat:1:stream` ✓；历史接口无 token 401 / 非成员 403 / 成员 200 ✓；全量 **38 passed**。
