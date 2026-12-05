@@ -71,7 +71,10 @@ def test_seckill_success_creates_order(client, session_factory):
                 assert resp.status_code == 200
                 body = resp.json()
                 assert body["status"] == "created"
-                assert body["order_id"] > 0
+                # 雪花 ID 超出 JS 安全整数范围：必须以字符串返回
+                assert isinstance(body["order_id"], str)
+                assert body["order_id"].isdigit()
+                assert body["order_no"] == body["order_id"]
             async with session_factory() as db:
                 cnt = await db.scalar(
                     select(func.count()).select_from(Order).where(Order.voucher_id == vid)
@@ -145,6 +148,27 @@ def test_seckill_not_active_returns_400(client, session_factory):
                     f"/api/v1/vouchers/seckill/{vid}", headers=_auth(uid)
                 )
                 assert resp.status_code == 400
+        finally:
+            await close_redis_pool()
+
+    asyncio.run(go())
+
+
+def test_seckill_missing_stock_key_returns_503(client, session_factory):
+    """库存未预热 / Redis 丢数据：503（系统状态），不能伪装成 410 售罄。"""
+    vid = _voucher(session_factory, stock=5)
+    uid = _user(session_factory)
+
+    async def go():
+        await init_redis_pool()
+        try:
+            redis = get_redis_pool()
+            await redis.delete(f"seckill:stock:{vid}", f"seckill:order:{vid}")
+            async with client as c:
+                resp = await c.post(
+                    f"/api/v1/vouchers/seckill/{vid}", headers=_auth(uid)
+                )
+                assert resp.status_code == 503
         finally:
             await close_redis_pool()
 

@@ -6,7 +6,13 @@ from app.auth.deps import get_current_user
 from app.auth.models import User
 from app.core.redis import get_redis_pool
 from app.db.deps import get_db
-from app.seckill.service import AlreadyBought, NotActive, SoldOut, seckill
+from app.seckill.service import (
+    AlreadyBought,
+    NotActive,
+    ServiceUnavailable,
+    SoldOut,
+    seckill,
+)
 
 router = APIRouter(tags=["seckill"])
 
@@ -31,5 +37,10 @@ async def seckill_voucher(
     except NotActive:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST, detail="seckill not active"
+        )
+    except ServiceUnavailable:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="seckill stock not ready",
         )
     return result
