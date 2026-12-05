@@ -9,6 +9,7 @@ from fastapi import APIRouter, Depends
 from starlette.websockets import WebSocket
 
 from app.chat.ws.connection import (
+    authenticate_moderator,
     authenticate_ws,
     build_tenant,
     chat_info_vars,
@@ -57,8 +58,9 @@ async def websocket_moderator_endpoint(
     websocket: WebSocket, chat_info: dict = Depends(chat_info_vars)
 ):
     """管理员入口：username 必须为 moderator（原行为）。"""
-    if not chat_info["username"] == "moderator":
-        print("failed verification")
+    # W3 收尾：管理员必须带 token 且账号昵称为 moderator（角色表 W4 引入）
+    if not await authenticate_moderator(websocket, chat_info):
+        print("failed moderator verification")
         await websocket.close()
         return
 

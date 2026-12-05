@@ -18,6 +18,7 @@ ROOMS = ["chat:1", "chat:2", "chat:3"]
 DEMO_USERS = [
     ("alice", "13000001001", "secret123"),
     ("bob", "13000001002", "secret123"),
+    ("moderator", "13000001003", "secret123"),   # 管理员（昵称 moderator）
 ]
 
 

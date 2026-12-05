@@ -92,3 +92,76 @@ def test_authenticate_ws_rejects_expired_token(session_factory, monkeypatch):
     user_id, _ = _seed(session_factory, name)
     token = create_access_token(str(user_id), expires_minutes=-1)  # 已过期
     assert asyncio.run(authenticate_ws(FakeWS(token), {"username": "a", "room": name})) is None
+
+
+def test_authenticate_moderator_rejects_without_token(session_factory, monkeypatch):
+    """管理员握手：无 token 一律拒绝。"""
+    from app.chat.ws.connection import authenticate_moderator
+
+    monkeypatch.setattr(conn_mod, "AsyncSessionLocal", session_factory)
+    assert (
+        asyncio.run(authenticate_moderator(FakeWS(), {"username": "moderator", "room": "chat:1"}))
+        is False
+    )
+
+
+def test_authenticate_moderator_requires_moderator_account(session_factory, monkeypatch):
+    """普通账号的 token 不能当管理员。"""
+    from app.chat.ws.connection import authenticate_moderator
+
+    monkeypatch.setattr(conn_mod, "AsyncSessionLocal", session_factory)
+    name = _room()
+    user_id, _ = _seed(session_factory, name)  # 昵称是 uXXXX，不是 moderator
+    token = create_access_token(str(user_id))
+    assert (
+        asyncio.run(authenticate_moderator(FakeWS(token), {"username": "moderator", "room": "chat:1"}))
+        is False
+    )
+
+
+def test_authenticate_moderator_accepts_moderator_account(session_factory, monkeypatch):
+    """昵称为 moderator 的账号 + 合法房间 → 通过。"""
+    from app.chat.ws.connection import authenticate_moderator
+
+    monkeypatch.setattr(conn_mod, "AsyncSessionLocal", session_factory)
+
+    async def create_moderator():
+        async with session_factory() as db:
+            user = User(
+                phone=_phone(), password_hash=hash_password("x"), nickname="moderator"
+            )
+            db.add(user)
+            await db.commit()
+            await db.refresh(user)
+            return user.id
+
+    user_id = asyncio.run(create_moderator())
+    token = create_access_token(str(user_id))
+    assert (
+        asyncio.run(authenticate_moderator(FakeWS(token), {"username": "x", "room": "chat:1"}))
+        is True
+    )
+
+
+def test_authenticate_moderator_rejects_unknown_room(session_factory, monkeypatch):
+    """管理员也只允许白名单房间。"""
+    from app.chat.ws.connection import authenticate_moderator
+
+    monkeypatch.setattr(conn_mod, "AsyncSessionLocal", session_factory)
+
+    async def create_moderator():
+        async with session_factory() as db:
+            user = User(
+                phone=_phone(), password_hash=hash_password("x"), nickname="moderator"
+            )
+            db.add(user)
+            await db.commit()
+            await db.refresh(user)
+            return user.id
+
+    user_id = asyncio.run(create_moderator())
+    token = create_access_token(str(user_id))
+    assert (
+        asyncio.run(authenticate_moderator(FakeWS(token), {"username": "x", "room": "chat:9"}))
+        is False
+    )

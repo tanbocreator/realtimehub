@@ -46,7 +46,7 @@ async def verify_user_for_room(chat_info):
         return False
     # 检查用户名是否已在当前租户的房间用户集合里（防重复登录）
     already_exists = await pool.sismember(
-        cvar_tenant.get() + ":users", cvar_chat_info.get()["username"]
+        f"{chat_info['room']}:users", chat_info["username"]
     )
     if already_exists:
         print(chat_info["username"] + " user already_exists in " + chat_info["room"])
@@ -61,7 +61,7 @@ async def add_room_user(chat_info: dict, pool):
     """把用户加入当前租户的房间用户集合（Set）。"""
     # added = await pool.sadd(chat_info['room']+":users", chat_info['username'])
     added = await pool.sadd(
-        cvar_tenant.get() + ":users", cvar_chat_info.get()["username"]
+        f"{chat_info['room']}:users", chat_info["username"]
     )
     return added
 
@@ -70,7 +70,7 @@ async def remove_room_user(chat_info: dict, pool):
     """把用户从房间用户集合移除。"""
     # removed = await pool.srem(chat_info['room']+":users", chat_info['username'])
     removed = await pool.srem(
-        cvar_tenant.get() + ":users", cvar_chat_info.get()["username"]
+        f"{chat_info['room']}:users", chat_info["username"]
     )
     return removed
 
@@ -78,7 +78,7 @@ async def remove_room_user(chat_info: dict, pool):
 async def room_users(chat_info: dict, pool):
     """取当前租户房间的在线用户列表。"""
     # users = await pool.smembers(chat_info['room']+":users")
-    users = await pool.smembers(cvar_tenant.get() + ":users")
+    users = await pool.smembers(f"{chat_info['room']}:users")
     print(len(users))
     return users
 
@@ -106,3 +106,30 @@ async def authenticate_ws(websocket, chat_info: dict) -> int | None:
             return None
         chat_info["username"] = user.nickname or f"user{user_id}"
     return user_id
+
+
+async def authenticate_moderator(websocket, chat_info: dict) -> bool:
+    """管理员握手鉴权：token 有效 + 账号昵称为 moderator + 房间在白名单内。
+
+    说明：真正的角色体系（role 列/管理员表）在 W4 引入；当前用昵称做
+    最小化管理员标识，先堵住"无鉴权可读任意 stream"的洞。
+    """
+    token = websocket.query_params.get("token")
+    payload = decode_access_token(token) if token else None
+    if payload is None:
+        return False
+    try:
+        user_id = int(payload["sub"])
+    except (KeyError, TypeError, ValueError):
+        return False
+
+    # 管理员只允许监听白名单房间（可逗号分隔多个）
+    rooms = [r.strip() for r in str(chat_info.get("room", "")).split(",") if r.strip()]
+    if not rooms or any(r not in ALLOWED_ROOMS for r in rooms):
+        return False
+
+    async with AsyncSessionLocal() as db:
+        user = await db.get(User, user_id)
+        if user is None or user.nickname != "moderator":
+            return False
+    return True

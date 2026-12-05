@@ -11,8 +11,6 @@ from app.chat.models import Message
 from app.db.base import AsyncSessionLocal
 from app.chat.ws.connection import (
     add_room_user,
-    cvar_chat_info,
-    cvar_tenant,
     remove_room_user,
     room_users,
 )
@@ -32,10 +30,11 @@ async def get_chat_history():
 async def ws_send_moderator(websocket: WebSocket, chat_info: dict):
     """管理员端：监听多个房间的 Stream，把新消息推给 /ws/moderator 连接。"""
     pool = get_redis_pool()
-    streams = chat_info["room"].split(",")
-    latest_ids = {stream: "$" for stream in streams}
+    # 房间参数可能是逗号分隔的多个房间（如 "chat:1,chat:2"）
+    rooms = [r.strip() for r in chat_info["room"].split(",") if r.strip()]
+    latest_ids = {f"{r}:stream": "$" for r in rooms}
     ws_connected = True
-    print(streams, latest_ids)
+    print(rooms, latest_ids)
     while pool and ws_connected:
         try:
             events = await pool.xread(
@@ -57,7 +56,7 @@ async def ws_send_moderator(websocket: WebSocket, chat_info: dict):
 async def ws_send(websocket: WebSocket, chat_info: dict):
     """用户端：先回放最近 NUM_PREVIOUS 条历史，再阻塞监听新消息推给客户端。"""
     pool = get_redis_pool()
-    stream_key = cvar_tenant.get() + ":stream"
+    stream_key = f"{chat_info['room']}:stream"
     latest_ids = {stream_key: "$"}
     ws_connected = True
     first_run = True
@@ -125,7 +124,7 @@ async def ws_recieve(websocket: WebSocket, chat_info: dict):
                 "room": chat_info["room"],
             }
             await pool.xadd(
-                name=cvar_tenant.get() + ":stream",
+                name=f"{chat_info['room']}:stream",
                 fields=fields,
                 id="*",
                 maxlen=STREAM_MAX_LEN,
@@ -168,7 +167,7 @@ async def announce(pool, chat_info: dict, action: str):
     }
 
     await pool.xadd(
-        name=cvar_tenant.get() + ":stream",
+        name=f"{chat_info['room']}:stream",
         fields=fields,
         id="*",
         maxlen=STREAM_MAX_LEN,
