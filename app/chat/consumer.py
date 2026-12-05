@@ -51,12 +51,50 @@ async def ensure_group(redis, stream_key: str) -> None:
             raise
 
 
+async def reclaim_pending(
+    redis, session_factory, room: str, min_idle_ms: int = 10_000
+) -> int:
+    """认领"已投递未 ACK"的滞留消息并补处理（消费者崩溃恢复）。
+
+    XREADGROUP 的 `>` 不会重投 Pending 消息，必须 XAUTOCLAIM 认领。
+    min_idle_ms 默认 10 秒：避免误抢正在处理中的消息。
+    """
+    key = f"{room}:stream"
+    processed = 0
+    start_id = "0-0"
+    while True:
+        res = await redis.xautoclaim(
+            key, GROUP, CONSUMER, min_idle_time=min_idle_ms,
+            start_id=start_id, count=100,
+        )
+        cursor, messages = res[0], res[1]
+        for e_id, fields in messages:
+            fields = fields or {}
+            fields["e_id"] = e_id
+            try:
+                async with session_factory() as db:
+                    await persist_event(db, room, fields)
+            except Exception as exc:
+                print("[consumer] reclaim persist error:", exc)
+                continue
+            await redis.xack(key, GROUP, e_id)
+            processed += 1
+        if cursor == "0-0" or not messages:
+            return processed
+        start_id = cursor
+
+
 async def consume_room(redis, session_factory, room: str) -> None:
     """单房间消费循环：读新消息 → 落库 → ACK（先 commit 后 ack，宁可重复不可丢）。"""
     key = f"{room}:stream"
     await ensure_group(redis, key)
     print(f"[consumer] watching {key}")
     while True:
+        # 先认领滞留消息（崩溃恢复；生产 min_idle=10s，避免误抢在途消息）
+        try:
+            await reclaim_pending(redis, session_factory, room)
+        except Exception as exc:
+            print("[consumer] reclaim error:", exc)
         try:
             resp = await redis.xreadgroup(
                 groupname=GROUP,
