@@ -2,8 +2,8 @@
 import asyncio
 import json
 import random
-import uuid
 
+from app.core.lock import acquire_lock, release_lock
 from app.social.models import Shop
 
 NULL_TTL = 60               # 防穿透：不存在的 id 缓存空值 60 秒
@@ -26,17 +26,16 @@ async def get_shop_detail(shop_id: int, db, redis) -> dict | None:
 
     # ---------- 防击穿：抢重建锁 ----------
     lock_key = f"shop:lock:{shop_id}"
-    token = uuid.uuid4().hex
-    got_lock = await redis.set(lock_key, token, nx=True, ex=LOCK_TTL)
+    token = await acquire_lock(redis, lock_key, LOCK_TTL)
+    got_lock = token is not None
 
     if got_lock:
         # 抢到锁：由我回源并重建缓存
         try:
             return await _rebuild_cache(shop_id, db, redis, key)
         finally:
-            # 只释放自己的锁（GET 对比 token；原子释放留到 W6 的分布式锁任务）
-            if await redis.get(lock_key) == token:
-                await redis.delete(lock_key)
+            # 只释放自己的锁（Lua 原子比较删除，W6 由 core.lock 提供）
+            await release_lock(redis, lock_key, token)
 
     # 没抢到锁：等待对方重建完成 → 每 50ms 重读缓存，最长 1 秒
     waited = 0.0
