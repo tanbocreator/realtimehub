@@ -57,6 +57,26 @@ services:
       mysql:
         condition: service_healthy
 
+  # ===== 秒杀订单消费者（W6 Day3：复用镜像，代码经 volume 挂载）=====
+  order-consumer:
+    image: realtimehub-chat:latest
+    container_name: realtimehub-order-consumer
+    command: ["python", "-u", "-m", "app.seckill.order_consumer"]
+    restart: unless-stopped
+    environment:
+      - REDIS_HOST=redis
+      - REDIS_PORT=6379
+      - DATABASE_URL=mysql+aiomysql://app:apppass@mysql:3306/realtimehub
+      - JWT_SECRET=${JWT_SECRET:-}
+      - SNOWFLAKE_MACHINE_ID=3
+    volumes:
+      - .:/code
+    depends_on:
+      redis:
+        condition: service_healthy
+      mysql:
+        condition: service_healthy
+
   # ===== Redis 7：聊天消息存储（Streams）=====
   redis:
     image: redis:7

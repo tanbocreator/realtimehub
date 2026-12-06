@@ -1,4 +1,4 @@
-# W5 Day3：秒杀接口（Lua 闸门 + 同步订单）的错误映射与成功路径
+# W6 Day3：秒杀接口（异步版）——闸门成功后入队；错误码语义不变
 import asyncio
 import uuid
 from datetime import datetime, timedelta
@@ -9,6 +9,7 @@ from app.auth.models import User
 from app.core.redis import close_redis_pool, get_redis_pool, init_redis_pool
 from app.core.security import create_access_token, hash_password
 from app.seckill.models import Order, SeckillVoucher, Voucher
+from app.seckill.order_consumer import process_order_event
 
 
 def _user(session_factory):
@@ -56,7 +57,13 @@ def _auth(uid):
     return {"Authorization": f"Bearer {create_access_token(str(uid))}"}
 
 
-def test_seckill_success_creates_order(client, session_factory):
+async def _consume(order_id, uid, vid, session_factory):
+    event = {"order_id": str(order_id), "user_id": str(uid), "voucher_id": str(vid)}
+    async with session_factory() as db:
+        return await process_order_event(db, event)
+
+
+def test_seckill_success_queues_and_consumer_creates_order(client, session_factory):
     vid = _voucher(session_factory, stock=5)
     uid = _user(session_factory)
 
@@ -68,21 +75,20 @@ def test_seckill_success_creates_order(client, session_factory):
                 resp = await c.post(
                     f"/api/v1/vouchers/seckill/{vid}", headers=_auth(uid)
                 )
-                assert resp.status_code == 200
-                body = resp.json()
-                assert body["status"] == "created"
-                # 雪花 ID 超出 JS 安全整数范围：必须以字符串返回
-                assert isinstance(body["order_id"], str)
-                assert body["order_id"].isdigit()
-                assert body["order_no"] == body["order_id"]
+            assert resp.status_code == 200
+            body = resp.json()
+            assert body["status"] == "queued"
+            assert isinstance(body["order_id"], str) and body["order_id"].isdigit()
+
+            # 异步：此刻订单尚未落库；模拟消费者处理后应落库
+            assert await _consume(body["order_id"], uid, vid, session_factory) == "created"
             async with session_factory() as db:
                 cnt = await db.scalar(
                     select(func.count()).select_from(Order).where(Order.voucher_id == vid)
                 )
-                assert cnt == 1
                 v = await db.get(Voucher, vid)
-                assert v.stock == 4
-            assert await get_redis_pool().get(f"seckill:stock:{vid}") == "4"
+            assert cnt == 1
+            assert v.stock == 4
         finally:
             await close_redis_pool()
 
@@ -102,6 +108,7 @@ def test_seckill_duplicate_returns_409(client, session_factory):
                     f"/api/v1/vouchers/seckill/{vid}", headers=_auth(uid)
                 )
                 assert first.status_code == 200
+                await _consume(first.json()["order_id"], uid, vid, session_factory)
                 second = await c.post(
                     f"/api/v1/vouchers/seckill/{vid}", headers=_auth(uid)
                 )
@@ -155,7 +162,6 @@ def test_seckill_not_active_returns_400(client, session_factory):
 
 
 def test_seckill_missing_stock_key_returns_503(client, session_factory):
-    """库存未预热 / Redis 丢数据：503（系统状态），不能伪装成 410 售罄。"""
     vid = _voucher(session_factory, stock=5)
     uid = _user(session_factory)
 

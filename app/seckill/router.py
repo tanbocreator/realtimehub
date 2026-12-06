@@ -11,7 +11,7 @@ from app.seckill.service import (
     NotActive,
     ServiceUnavailable,
     SoldOut,
-    seckill,
+    seckill_async,
 )
 
 router = APIRouter(tags=["seckill"])
@@ -25,7 +25,7 @@ async def seckill_voucher(
 ):
     """秒杀抢券（需登录）：409 已购 / 410 售罄 / 400 非活动期。"""
     try:
-        result = await seckill(voucher_id, user.id, db, get_redis_pool())
+        result = await seckill_async(voucher_id, user.id, db, get_redis_pool())
     except AlreadyBought:
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT, detail="already purchased"
