@@ -1,0 +1,63 @@
+# W7 Day3：每次 push / PR 自动跑迁移 + 全量测试
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+
+    # 测试依赖：Redis（Stream/缓存/锁）与 MySQL（业务数据）
+    services:
+      redis:
+        image: redis:7
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 10
+      mysql:
+        image: mysql:8.0
+        env:
+          MYSQL_ROOT_PASSWORD: rootpass
+          MYSQL_DATABASE: realtimehub
+          MYSQL_USER: app
+          MYSQL_PASSWORD: apppass
+        ports:
+          - 3307:3306
+        options: >-
+          --health-cmd "mysqladmin ping -h127.0.0.1 -uroot -prootpass"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
+
+    env:
+      # 与本地 .env.example 一致；CI 环境变量优先于 .env（CI 里没有 .env）
+      DATABASE_URL: mysql+aiomysql://app:apppass@127.0.0.1:3307/realtimehub
+      REDIS_HOST: 127.0.0.1
+      REDIS_PORT: "6379"
+      JWT_SECRET: ci-test-secret
+      SNOWFLAKE_MACHINE_ID: "0"
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+          cache-dependency-path: requirements-dev.txt
+
+      - name: Install dependencies
+        run: pip install -r requirements-dev.txt
+
+      - name: Run migrations
+        run: alembic upgrade head
+
+      - name: Run tests
+        run: pytest tests/ -q

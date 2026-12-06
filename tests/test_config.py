@@ -36,7 +36,9 @@ def test_env_file_reading(tmp_path, monkeypatch):
     assert s.redis_port == 6390
 
 
-def test_rejects_default_jwt_secret_outside_dev():
+def test_rejects_default_jwt_secret_outside_dev(monkeypatch):
     """非开发环境（app_env != dev）下必须拒绝默认 JWT 密钥（防伪造 token）。"""
+    # 隔离环境变量：CI 会设置 JWT_SECRET，若不删除会覆盖本测试想验证的"默认值"
+    monkeypatch.delenv("JWT_SECRET", raising=False)
     with pytest.raises(ValueError):
         Settings(_env_file=None, app_env="prod")
