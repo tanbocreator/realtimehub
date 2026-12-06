@@ -1,0 +1,4 @@
+# 开发/测试依赖（运行时镜像不安装这些）
+-r requirements.txt
+pytest==9.2.0
+locust==2.48.0
