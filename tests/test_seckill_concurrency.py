@@ -1,4 +1,5 @@
-# W6 Day4：200 并发抢 50 库存——异步闸门不超卖 + 消费落库一致性验收
+# W6 Day4/Day5：200 并发抢 50 库存——异步闸门不超卖 + 消费落库一致性验收
+# Day5 修复 M-1：使用独立 stream，避免与后台 order-consumer 容器竞争导致 flaky
 import asyncio
 import uuid
 from datetime import datetime, timedelta
@@ -8,9 +9,10 @@ from sqlalchemy import func, select
 from app.auth.models import User
 from app.core.redis import close_redis_pool, get_redis_pool, init_redis_pool
 from app.core.security import hash_password
+from app.seckill import service as seckill_service
 from app.seckill.models import Order, SeckillVoucher, Voucher
 from app.seckill.order_consumer import process_order_event
-from app.seckill.service import ORDER_STREAM, SoldOut, seckill_async
+from app.seckill.service import SoldOut, seckill_async
 
 N_USERS = 200
 STOCK = 50
@@ -55,10 +57,10 @@ def _prepare(session_factory):
     return asyncio.run(go())
 
 
-async def _drain(redis, vid, session_factory):
-    """把本券的事件全部消费一遍（process_order_event 幂等；实况消费者可能已抢先处理）。"""
+async def _drain(redis, vid, session_factory, stream):
+    """把本券的事件全部消费一遍（独立 stream，无并发消费者，结果可确定）。"""
     statuses = []
-    events = await redis.xrange(ORDER_STREAM)
+    events = await redis.xrange(stream)
     for _eid, fields in events:
         if fields.get("voucher_id") != str(vid):
             continue
@@ -67,14 +69,17 @@ async def _drain(redis, vid, session_factory):
     return statuses
 
 
-def test_200_concurrent_gate_50_stock_and_persist(session_factory):
+def test_200_concurrent_gate_50_stock_and_persist(session_factory, monkeypatch):
     vid, uids = _prepare(session_factory)
+    stream = "stream.orders.test." + uuid.uuid4().hex
+    monkeypatch.setattr(seckill_service, "ORDER_STREAM", stream)
+
+    stock_key, bought_key = f"seckill:stock:{vid}", f"seckill:order:{vid}"
 
     async def go():
         await init_redis_pool()
         try:
             redis = get_redis_pool()
-            stock_key, bought_key = f"seckill:stock:{vid}", f"seckill:order:{vid}"
             await redis.set(stock_key, STOCK)
             await redis.delete(bought_key)
 
@@ -99,10 +104,10 @@ def test_200_concurrent_gate_50_stock_and_persist(session_factory):
             assert len({r["order_id"] for r in ok}) == STOCK
             assert await redis.get(stock_key) == "0"
 
-            # ② 消费层：本券事件条数 = 50，且全部为 created/duplicate（幂等安全）
-            statuses = await _drain(redis, vid, session_factory)
+            # ② 消费层：本券事件条数 = 50，且全部 created（独立流，无并发消费者）
+            statuses = await _drain(redis, vid, session_factory, stream)
             assert len(statuses) == STOCK
-            assert set(statuses) <= {"created", "duplicate"}
+            assert statuses == ["created"] * STOCK
 
             # ③ 数据库终态：订单 50 行、库存 0、每个用户恰好 1 单
             async with session_factory() as db:
@@ -122,6 +127,8 @@ def test_200_concurrent_gate_50_stock_and_persist(session_factory):
             assert len(rows) == STOCK
             assert all(n == 1 for _uid, n in rows)
         finally:
+            redis = get_redis_pool()
+            await redis.delete(stock_key, bought_key, stream)
             await close_redis_pool()
 
     asyncio.run(go())

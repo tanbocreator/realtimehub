@@ -15,11 +15,15 @@ from app.seckill.models import Order, SeckillVoucher, Voucher
 logger = logging.getLogger(__name__)
 
 LUA_PATH = Path(__file__).parent / "lua" / "seckill.lua"
+# W6 Day5 修复 I-1：闸门 + XADD 合并成一个原子脚本
+LUA_ORDER_PATH = Path(__file__).parent / "lua" / "seckill_order.lua"
 # 秒杀订单流（W6 异步下单：生产者 XADD / 消费者组 order_persist）
 ORDER_STREAM = "stream.orders"
 # 模块导入时缓存脚本内容，避免每请求同步磁盘 IO
 LUA_TEXT = LUA_PATH.read_text(encoding="utf-8")
-_lua_sha: str | None = None   # 进程内缓存脚本 SHA
+LUA_ORDER_TEXT = LUA_ORDER_PATH.read_text(encoding="utf-8")
+_lua_sha: str | None = None         # 进程内缓存脚本 SHA（闸门）
+_lua_order_sha: str | None = None   # 进程内缓存脚本 SHA（闸门+入队）
 
 
 class SeckillError(Exception):
@@ -60,6 +64,32 @@ async def _run_lua(redis, stock_key: str, bought_key: str, user_id: int) -> int:
     except NoScriptError:
         _lua_sha = await redis.script_load(LUA_TEXT)
         return await redis.evalsha(_lua_sha, 2, stock_key, bought_key, str(user_id))
+
+
+async def _run_lua_order(
+    redis,
+    stock_key: str,
+    bought_key: str,
+    stream_key: str,
+    user_id: int,
+    order_id: int,
+    voucher_id: int,
+) -> int:
+    """执行"闸门 + 入队"原子脚本；脚本缓存丢失（NoScriptError）时自动重载。
+
+    闸门扣减与 XADD 在同一个 Lua 脚本内完成，客户端断连/超时/取消都不会留下
+    "已扣库存但事件未入队"的中间状态（W6 审查 I-1 修复）。
+    """
+    global _lua_order_sha
+    keys = (stock_key, bought_key, stream_key)
+    args = (str(user_id), str(order_id), str(voucher_id))
+    if _lua_order_sha is None:
+        _lua_order_sha = await redis.script_load(LUA_ORDER_TEXT)
+    try:
+        return await redis.evalsha(_lua_order_sha, 3, *keys, *args)
+    except NoScriptError:
+        _lua_order_sha = await redis.script_load(LUA_ORDER_TEXT)
+        return await redis.evalsha(_lua_order_sha, 3, *keys, *args)
 
 
 async def _safe_rollback(db: AsyncSession) -> None:
@@ -205,10 +235,11 @@ async def seckill_sync(voucher_id: int, user_id: int, db: AsyncSession, redis) -
 
 
 async def seckill_async(voucher_id: int, user_id: int, db: AsyncSession, redis) -> dict:
-    """异步抢购：时间窗校验 → Lua 闸门 → XADD 入队 → 立即返回（不写库）。
+    """异步抢购：时间窗校验（只读）→ 生成 order_id → Lua 原子闸门+入队 → 立即返回。
 
     与同步版 seckill_sync() 的区别：闸门通过后不扣 DB 库存、不插订单，
     只把事件写入 stream.orders，由 order_consumer 异步落库（削峰）。
+    闸门与入队在同一 Lua 脚本内完成，不存在"扣了库存却没入队"的窗口。
     """
     sv = await db.get(SeckillVoucher, voucher_id)
     if sv is None:
@@ -217,8 +248,12 @@ async def seckill_async(voucher_id: int, user_id: int, db: AsyncSession, redis) 
     if not (sv.begin_time <= now <= sv.end_time):
         raise NotActive()
 
+    # 先生成雪花 ID：时钟异常在这里抛出，此时尚未修改任何状态
+    order_id = next_order_id()
     stock_key, bought_key = _keys(voucher_id)
-    code = await _run_lua(redis, stock_key, bought_key, user_id)
+    code = await _run_lua_order(
+        redis, stock_key, bought_key, ORDER_STREAM, user_id, order_id, voucher_id
+    )
     if code == -1:
         raise SoldOut()
     if code == -2:
@@ -226,16 +261,4 @@ async def seckill_async(voucher_id: int, user_id: int, db: AsyncSession, redis) 
     if code == -3:
         logger.error("seckill stock key missing: %s", stock_key)
         raise ServiceUnavailable()
-
-    order_id = next_order_id()
-    await redis.xadd(
-        ORDER_STREAM,
-        {
-            "order_id": str(order_id),
-            "user_id": str(user_id),
-            "voucher_id": str(voucher_id),
-        },
-        maxlen=100_000,
-        approximate=True,
-    )
     return {"order_id": str(order_id), "status": "queued"}

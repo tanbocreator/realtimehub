@@ -94,7 +94,7 @@ POST /vouchers/seckill/{id}
 
 ```
 POST#1: 200 {"order_id":"404922842820382720","status":"queued"}
-GET  : 200                     ← 查询接口正常
+GET  : 200                     ← 同一 token 的只读请求正常（排除 token 本身问题）
 POST#2: 409 {"detail":"already purchased"}
 
 MySQL: id=404922842820382720, user_id=169, status=created   ← 消费者已异步落库

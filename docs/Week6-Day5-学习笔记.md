@@ -9,7 +9,8 @@
 | 停消费者下单 | ✅ 3 个用户均返回 `200 queued`；DB 订单 0、DB 库存 3、XLEN +3、XPENDING=0 |
 | 重启消费者 | ✅ 3 单全部补写（orders=3 / users=3 / 重复 0），DB 库存归零，XPENDING=0 |
 | Stream vs List/Pub-Sub | ✅ 面试口述稿见下 |
-| 全量测试 | ✅ **90 passed** |
+| 独立审查修复 | ✅ XADD 无补偿、conflict 丢单、MAXLEN 丢单、并发测试 flaky 等（详见第七节） |
+| 全量测试 | ✅ **95 passed**（并发测试重复 10 次全部通过） |
 
 **提交：** `W6 Day 5: reliability verification notes`
 
@@ -66,6 +67,7 @@ order event 1796541386403-0 -> created
 4. **幂等兜底**：订单事件以雪花 order_id 为主键，重复投递只会得到 `duplicate`，库存不会多扣。
 
 > 至少一次投递（at-least-once）+ 幂等消费 = 事实上的恰好一次（effectively-once）。
+> 前提是"闸门与入队原子化 + 异常路径有库存补偿"——这正是第七节修复的内容。
 
 ## 四、面试口述稿：为什么用 Stream，而不是 List 或 Pub/Sub？
 
@@ -105,4 +107,25 @@ Stream 才是"记在本子上、签收才算完"的可靠消息队列。
 
 ## 六、面试一句话
 
-> 秒杀链路用 Redis Lua 做原子闸门，通过后把订单事件 XADD 进 Stream 立即返回 queued；order-consumer 消费者组异步落库，主键幂等 + 乐观锁 + XACK + XAUTOCLAIM 保证消息至少一次投递而不重复下单。实测 1000 并发下接口平均延迟从 397ms 降到 83ms，并且消费者宕机期间订单事件不丢失，重启后自动补写。
+> 秒杀链路用 Redis Lua 做原子闸门，通过后把订单事件 XADD 进 Stream 立即返回 queued；order-consumer 消费者组异步落库，主键幂等 + 乐观锁 + XACK + XAUTOCLAIM 保证消息至少一次投递而不重复下单。实测 1000 并发下接口平均延迟从几百毫秒降到几十毫秒，并且消费者宕机期间订单事件不丢失，重启后自动补写。
+
+## 七、独立审查与修复记录（W6 收尾）
+
+独立审查代理对 `619bf63..HEAD` 做了批判性审查，确认 3 个 Important 问题，已全部修复并补回归测试：
+
+| 编号 | 问题 | 修复 |
+|---|---|---|
+| I-1 | 闸门成功后 XADD 失败/被取消：Redis 库存泄漏、用户被"已购"锁死、订单永不存在 | 新增 `seckill_order.lua`：库存检查/判重/扣减/标记/XADD 合并为一个原子脚本；`next_order_id()` 提前到闸门前，时钟异常不污染状态；`test_gate_and_enqueue_are_atomic` 禁止客户端直接 XADD |
+| I-2 | 消费端对 `conflict` / `stock_exhausted` 直接 ACK：已受理事件被丢弃，Redis 库存不回补 | conflict（用户已有其他订单/ID 冲突）→ INCR 回补并保留已购标记（ID 冲突则撤销标记允许重试）；stock_exhausted → Redis 库存对齐为 0，阻止后续"假成功"；三个回归测试 |
+| I-3 | 生产端 `MAXLEN 100000` + 组从 0 创建：积压超限会删掉未投递事件；XAUTOCLAIM 忽略 deleted IDs | 生产端取消 MAXLEN；消费者在 Pending 清空后按组 last-delivered-id 精确 XTRIM；XAUTOCLAIM 的 deleted IDs 记录 ERROR 日志；`test_trim_only_when_no_pending` 覆盖 |
+| M-1 | 并发测试与后台消费者抢同一条事件：约 21% 概率误报 `stock_exhausted` | 测试改用独立 stream（`stream.orders.test.*`），断言严格为 50 个 `created`；重复运行 10 次全部通过 |
+| M-3 | 幂等只看 order_id：雪花机器号冲突会丢别人的订单 | duplicate 分支校验 user_id/voucher_id 是否一致，不一致按 conflict 完整补偿；主机 `.env` 增加 `SNOWFLAKE_MACHINE_ID=0`（容器分别用 1/2/3） |
+
+修复后复测：全量 **95 passed**；1000 并发基准（修复后）同步 avg 284.12ms / P95 355.37ms，异步 avg 74.20ms / P95 133.33ms。
+
+**已知限制（未在 W6 修复，记录在案）：**
+- 没有订单状态查询接口：客户端拿到 queued 后无法确认最终结果（建议后续加 `GET /orders/{id}` 与 202 语义）；
+- 毒事件（超出列范围等）会无限重试，暂无死信/最大重试；
+- 单消费者名固定 `order-worker-1`，横向扩容需改成唯一 consumer 名；
+- Redis 连接池满时 redis-py 立即抛错（>50 并发 Redis 命令会 500），生产需按并发调池或做背压；
+- 分布式锁无 TTL 续期，慢回源场景仍是理论风险。
