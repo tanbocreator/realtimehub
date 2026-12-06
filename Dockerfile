@@ -32,4 +32,6 @@ ENV http_proxy= \
 
 COPY . .
 # Day 7 起：应用入口为 app/main.py（chat.py 已删除）
-CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "9080", "--reload"]
+# W7 Day2：运行镜像不带 --reload；开发热重载由 compose 的 command 覆盖
+EXPOSE 9080
+CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "9080"]

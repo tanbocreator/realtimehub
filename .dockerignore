@@ -1,5 +1,9 @@
+# W7 Day2：构建上下文瘦身——虚拟环境、git、缓存、密钥、文档都不进镜像
 .venv/
 .git/
 __pycache__/
 *.pyc
+.pytest_cache/
 .env
+.superpowers/
+docs/
