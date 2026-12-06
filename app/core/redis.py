@@ -23,7 +23,7 @@ async def init_redis_pool() -> None:
         redis_url,
         encoding="utf-8",
         decode_responses=True,
-        max_connections=20,
+        max_connections=config.REDIS_MAX_CONNECTIONS,
     )
     print("Connected to Redis on ", config.REDIS_HOST, config.REDIS_PORT)
 

@@ -6,7 +6,7 @@ from datetime import datetime, timedelta
 from redis import asyncio as aioredis
 from sqlalchemy.exc import IntegrityError
 
-from app.seckill.service import AlreadyBought, SoldOut, seckill
+from app.seckill.service import AlreadyBought, SoldOut, seckill_sync
 
 
 class FakeSV:
@@ -110,7 +110,7 @@ def test_db_failure_compensates_redis():
         await redis.delete(bought_key)
         try:
             try:
-                await seckill(vid, 999, FailingDb(stock=5), redis)
+                await seckill_sync(vid, 999, FailingDb(stock=5), redis)
                 assert False, "DB 失败应向上抛出"
             except RuntimeError:
                 pass
@@ -134,7 +134,7 @@ def test_db_stock_zero_aligns_redis_to_sold_out():
         await redis.delete(bought_key)
         try:
             try:
-                await seckill(vid, 998, ZeroStockDb(stock=0), redis)
+                await seckill_sync(vid, 998, ZeroStockDb(stock=0), redis)
                 assert False, "应抛 SoldOut"
             except SoldOut:
                 pass
@@ -158,7 +158,7 @@ def test_integrity_conflict_keeps_bought_marker():
         await redis.delete(bought_key)
         try:
             try:
-                await seckill(vid, 997, IntegrityDb(stock=5), redis)
+                await seckill_sync(vid, 997, IntegrityDb(stock=5), redis)
                 assert False, "应抛 AlreadyBought"
             except AlreadyBought:
                 pass
@@ -182,7 +182,7 @@ def test_cancelled_task_compensates_and_reraises():
         await redis.delete(bought_key)
         try:
             try:
-                await seckill(vid, 996, CancelDb(stock=5), redis)
+                await seckill_sync(vid, 996, CancelDb(stock=5), redis)
                 assert False, "应传播 CancelledError"
             except asyncio.CancelledError:
                 pass

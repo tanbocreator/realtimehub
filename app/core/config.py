@@ -29,6 +29,9 @@ class Settings(BaseSettings):
     # ---- Redis ----
     redis_host: str = "localhost"
     redis_port: int = 6379
+    # 连接池上限：池满时 redis-py 直接抛 Too many connections（不等待），
+    # 调大以支撑秒杀场景的突发并发
+    redis_max_connections: int = 50
 
     # ---- 数据库（W2 Day3 起使用）----
     # 本机开发默认连 127.0.0.1:3307（compose 映射的宿主机端口）
@@ -55,3 +58,4 @@ settings = Settings()
 # 兼容旧代码的模块级常量（chat/ws 等仍按 REDIS_HOST / REDIS_PORT 使用）
 REDIS_HOST = settings.redis_host
 REDIS_PORT = settings.redis_port
+REDIS_MAX_CONNECTIONS = settings.redis_max_connections

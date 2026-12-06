@@ -81,7 +81,11 @@ def test_seckill_success_queues_and_consumer_creates_order(client, session_facto
             assert isinstance(body["order_id"], str) and body["order_id"].isdigit()
 
             # 异步：此刻订单尚未落库；模拟消费者处理后应落库
-            assert await _consume(body["order_id"], uid, vid, session_factory) == "created"
+            # （若后台 order-consumer 抢先消费，这里会是 duplicate——均视为落库成功）
+            assert await _consume(body["order_id"], uid, vid, session_factory) in (
+                "created",
+                "duplicate",
+            )
             async with session_factory() as db:
                 cnt = await db.scalar(
                     select(func.count()).select_from(Order).where(Order.voucher_id == vid)

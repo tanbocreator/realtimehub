@@ -9,7 +9,7 @@ from sqlalchemy import func, select
 from app.auth.models import User
 from app.core.security import hash_password
 from app.seckill.models import Order, SeckillVoucher, Voucher
-from app.seckill.service import AlreadyBought, SoldOut, seckill
+from app.seckill.service import AlreadyBought, SoldOut, seckill_sync
 
 
 def _users(session_factory, n):
@@ -66,7 +66,7 @@ def _redis():
 async def _buy(vid, uid, session_factory, redis):
     try:
         async with session_factory() as db:
-            await seckill(vid, uid, db, redis)
+            await seckill_sync(vid, uid, db, redis)
         return "ok"
     except SoldOut:
         return "sold"

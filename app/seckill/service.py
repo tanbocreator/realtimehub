@@ -118,7 +118,7 @@ async def _has_existing_order(
         return False
 
 
-async def seckill(voucher_id: int, user_id: int, db: AsyncSession, redis) -> dict:
+async def seckill_sync(voucher_id: int, user_id: int, db: AsyncSession, redis) -> dict:
     """抢购：时间窗校验 → Lua 原子闸门 → 乐观锁事务写订单（失败按原因补偿）。"""
     # 1) 时间窗校验
     sv = await db.get(SeckillVoucher, voucher_id)
@@ -207,7 +207,7 @@ async def seckill(voucher_id: int, user_id: int, db: AsyncSession, redis) -> dic
 async def seckill_async(voucher_id: int, user_id: int, db: AsyncSession, redis) -> dict:
     """异步抢购：时间窗校验 → Lua 闸门 → XADD 入队 → 立即返回（不写库）。
 
-    与同步版 seckill() 的区别：闸门通过后不扣 DB 库存、不插订单，
+    与同步版 seckill_sync() 的区别：闸门通过后不扣 DB 库存、不插订单，
     只把事件写入 stream.orders，由 order_consumer 异步落库（削峰）。
     """
     sv = await db.get(SeckillVoucher, voucher_id)
