@@ -60,4 +60,18 @@ jobs:
         run: alembic upgrade head
 
       - name: Run tests
-        run: pytest tests/ -q
+        run: |
+          set -o pipefail
+          pytest tests/ -q --tb=short 2>&1 | tee /tmp/pytest.log
+
+      # 失败时把日志尾部写进 job summary：公开仓库无需登录即可通过
+      # check-runs API 的 output.summary 读到失败用例
+      - name: Publish pytest failure summary
+        if: failure()
+        run: |
+          {
+            echo "## pytest failure (tail)"
+            echo '```'
+            tail -n 120 /tmp/pytest.log
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
