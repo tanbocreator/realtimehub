@@ -126,6 +126,8 @@ docker compose exec chat python -m scripts.seed_seckill   # 演示秒杀券
 - 聊天页：http://localhost:9080/
 - Swagger：http://localhost:9080/docs
 
+> 完整操作手册（聊天 / 缓存 / 秒杀 / 压测 / 运维 / 排障）：[`docs/项目启动与操作指南.md`](docs/项目启动与操作指南.md)
+
 ## 主要接口
 
 | 方法 | 路径 | 说明 |
@@ -173,6 +175,7 @@ docs/         每周学习笔记、架构 spec、实施计划
 
 ## 学习文档
 
+- 启动与操作手册：`docs/项目启动与操作指南.md`
 - 架构设计：`docs/superpowers/specs/2026-12-04-realtimehub-architecture-design.md`
 - 每周笔记：`docs/Week*-Day*-学习笔记.md`
 - 实施计划：`docs/superpowers/plans/`
