@@ -7,3 +7,16 @@ __pycache__/
 .env
 .superpowers/
 docs/
+
+# W8 Day2：运行镜像不需要的测试/开发/本地编排文件
+tests/
+day2_mini.py
+day4_mini/
+readme
+requirements-dev.txt
+docker-compose.yml
+.github/
+pytest.ini
+.env.*
+*.pem
+*.key

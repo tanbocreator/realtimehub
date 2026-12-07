@@ -51,7 +51,9 @@ jobs:
         with:
           python-version: "3.11"
           cache: pip
-          cache-dependency-path: requirements-dev.txt
+          cache-dependency-path: |
+            requirements.txt
+            requirements-dev.txt
 
       - name: Install dependencies
         run: pip install -r requirements-dev.txt
@@ -59,19 +61,26 @@ jobs:
       - name: Run migrations
         run: alembic upgrade head
 
+      # 迁移后再比对一次 metadata：防止“某个迁移漏建表”被测试里的 create_all 掩盖
+      - name: Check migration drift
+        run: alembic check
+
       - name: Run tests
         run: |
           set -o pipefail
           pytest tests/ -q --tb=short 2>&1 | tee /tmp/pytest.log
 
-      # 失败时把日志尾部写进 job summary：公开仓库无需登录即可通过
-      # check-runs API 的 output.summary 读到失败用例
+      # 失败时把日志尾部写进 job summary；若 pytest 都没跑到（如 pip 失败）也不要二次失败
       - name: Publish pytest failure summary
         if: failure()
         run: |
-          {
-            echo "## pytest failure (tail)"
-            echo '```'
-            tail -n 120 /tmp/pytest.log
-            echo '```'
-          } >> "$GITHUB_STEP_SUMMARY"
+          if [ -f /tmp/pytest.log ]; then
+            {
+              echo "## pytest failure (tail)"
+              echo '```'
+              tail -n 120 /tmp/pytest.log
+              echo '```'
+            } >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "no pytest log (an earlier step failed)" >> "$GITHUB_STEP_SUMMARY"
+          fi
