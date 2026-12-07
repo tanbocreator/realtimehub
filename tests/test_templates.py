@@ -11,8 +11,10 @@ def _read(name: str) -> str:
 def test_chat_user_list_uses_text_content():
     """聊天页用户列表必须用 textContent（username 来自客户端，可带 HTML）。"""
     src = _read("chat.html")
-    assert "user_list.innerHTML = data['users']" not in src
-    assert "user_list.textContent = data['users']" in src
+    # 禁止把服务端返回的用户列表整体当 HTML 插入
+    assert "userListEl.innerHTML = data" not in src
+    # 每个用户名必须通过 textContent 写入
+    assert "nameEl.textContent = user" in src
 
 
 def test_moderator_room_list_uses_text_content():
