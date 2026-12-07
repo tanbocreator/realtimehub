@@ -55,7 +55,7 @@ Python 3.11 · FastAPI · Starlette WebSocket · SQLAlchemy 2.0 (async) · Alemb
 - 脚本在 Redis 内原子执行，不会出现"读-判-写"被并发打断导致的**超卖**；
 - 闸门与入队**在同一个脚本内**，不会出现"扣了库存但订单事件没入队"的窗口；
 - 数据库侧再用乐观锁 `UPDATE ... WHERE stock > 0` + `(user_id, voucher_id)` 唯一索引兜底；
-- 1000 并发、库存 1000 的验收：无超卖、无重复订单。
+- 1000 请求、并发 50 的延迟基准；另用 200 用户抢 50 库存做一致性验收：订单 50、库存 0、每用户 1 单。
 
 ### 3. 削峰：为什么用 Stream，而不是 List / Pub-Sub
 

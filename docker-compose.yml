@@ -22,6 +22,9 @@ services:
 
   # ===== 聊天应用（入口 app/main.py：FastAPI + WebSocket + Redis Streams + MySQL）=====
   chat:
+    # 固定镜像名：migrate 与两个 consumer 都引用它，
+    # 避免换目录名/COMPOSE_PROJECT_NAME 后构建名与引用名不一致
+    image: realtimehub-chat:latest
     build:
       context: .              # 用本目录的 Dockerfile 构建镜像
       args:                   # 构建期代理：值来自 .env 的 BUILD_PROXY
