@@ -9,7 +9,7 @@ from redis import asyncio as aioredis
 from sqlalchemy import select
 
 from app.core.config import REDIS_HOST, REDIS_PORT
-from app.db.base import AsyncSessionLocal
+from app.db.base import AsyncSessionLocal, engine
 from app.seckill.models import SeckillVoucher, Voucher
 
 TITLE = "演示秒杀券"
@@ -65,6 +65,8 @@ async def main():
         print(f"voucher_id={voucher.id} stock={voucher.stock}（Redis 库存已预热）")
     finally:
         await redis.aclose()
+    # 关闭全局引擎连接，避免脚本退出时的 "Event loop is closed" 清理噪音
+    await engine.dispose()
 
 
 if __name__ == "__main__":

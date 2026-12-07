@@ -12,7 +12,7 @@ from app.auth.schemas import UserRegister
 from app.auth.service import register_user
 from app.chat.models import Room, RoomMember
 from app.core.security import create_access_token
-from app.db.base import AsyncSessionLocal
+from app.db.base import AsyncSessionLocal, engine
 
 ROOMS = ["chat:1", "chat:2", "chat:3"]
 DEMO_USERS = [
@@ -57,6 +57,8 @@ async def main():
         # 4) 打印 token（粘贴到浏览器页面输入框）
         for nickname, user in users.items():
             print(f"{nickname} token: {create_access_token(str(user.id))}")
+    # 关闭全局引擎连接，避免脚本退出时的 "Event loop is closed" 清理噪音
+    await engine.dispose()
 
 
 if __name__ == "__main__":
