@@ -22,7 +22,7 @@ sequenceDiagram
     else 成员
         API->>DB: SELECT * FROM message WHERE room_id=? AND id<? ORDER BY id DESC LIMIT ?
         DB-->>API: 消息行
-        API-->>C: JSON 列表（id/username/content/created_at）
+        API-->>C: JSON 列表（id/room/username/msg/created_at）
     end
 ```
 
@@ -46,23 +46,29 @@ sequenceDiagram
 
     C->>WS: WS 握手 /ws?token=...&room=chat:1
     WS->>Auth: 解码 JWT + 房间成员校验（accept 之前）
-    alt token 无效
+    alt token 无效或非成员
         WS-->>C: accept 前 close（握手被拒）
-    else token 有效
+    else 校验通过
         WS-->>C: accept
-        C->>WS: 发送消息 JSON
-        WS->>R: XADD {room}:stream
-        R-->>WS: 其他连接读取并广播
-        Cons->>R: XREADGROUP message_persist（组从 $ 开始）
-        Cons->>DB: INSERT message（e_id 唯一索引）
-        Cons->>R: XACK
+        WS->>WS: verify_user_for_room（重复 username / 白名单 / Redis）
+        alt verify 失败
+            WS-->>C: accept 后 close
+        else verify 通过
+            C->>WS: 发送消息 JSON
+            WS->>R: XADD {room}:stream
+            R-->>WS: 其他连接读取并广播
+            Cons->>R: XREADGROUP message_persist（组从 $ 开始）
+            Cons->>DB: INSERT message（e_id 唯一索引）
+            Cons->>R: XACK
+        end
     end
 ```
 
 | 层 | 组件 | 解决什么 |
 |---|---|---|
-| 握手 | `authenticate_ws` | 在 `accept()` 前验 token + 房间成员，避免"连上了却没权限" |
-| 连接管理 | `ws/connection.py` | 维护房间连接、广播 |
+| 握手 | `authenticate_ws` | 在 `accept()` 前验 token + 房间成员；失败直接 close（握手被拒） |
+| 准入复核 | `verify_user_for_room` | accept 后检查重复 username / 房间白名单 / Redis 可用性；失败则 close |
+| 连接与广播 | `ws/connection.py` + `ws/stream.py` | connection 维护上下文/成员；stream 读 Stream 并推送 |
 | 消息总线 | Redis Stream `{room}:stream` | 收发解耦、消息保留、多消费者 |
 | 异步落库 | `chat-consumer`（组 `message_persist`） | 不阻塞 WS；先 commit 后 ACK |
 | 幂等 | `(room_id, e_id)` 唯一索引 | 重复投递不重复插入 |
@@ -174,7 +180,7 @@ sequenceDiagram
 
 整理时标记的易卡壳点：
 
-1. **WS 鉴权时机**：token 与房间成员校验在 `accept()` 之前调用；非成员场景代码是先 accept 再 close（保持原项目行为），面试时不要笼统说"非成员 403"。
+1. **WS 鉴权时机**：`authenticate_ws`（token + 房间成员）在 `accept()` 之前调用，失败直接 close（握手被拒）；`accept()` 之后 close 的是 `verify_user_for_room` 失败（重复 username / 房间白名单 / Redis 不可用）。不要把这两条路径混为一谈，也不要笼统说"非成员 403"。
 2. **缓存等待上限**：等待重建最长 9 秒（接近锁 TTL 10 秒），超时降级查库但**不写缓存**，避免多个降级请求重复重建。
 3. **订单四态**：`conflict` 与 `stock_exhausted` 也会 ACK，但会回补/对齐 Redis；只有意外异常不 ACK。
 4. **迁移顺序**：`docker compose up` 里 `migrate` 是一次性服务，应用与消费者等 `service_completed_successfully`。

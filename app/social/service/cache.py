@@ -37,7 +37,7 @@ async def get_shop_detail(shop_id: int, db, redis) -> dict | None:
             # 只释放自己的锁（Lua 原子比较删除，W6 由 core.lock 提供）
             await release_lock(redis, lock_key, token)
 
-    # 没抢到锁：等待对方重建完成 → 每 50ms 重读缓存，最长 1 秒
+    # 没抢到锁：等待对方重建完成 → 每 50ms 重读缓存，最长 9 秒（LOCK_RETRY_TIMEOUT）
     waited = 0.0
     while waited < LOCK_RETRY_TIMEOUT:
         await asyncio.sleep(LOCK_RETRY_INTERVAL)
