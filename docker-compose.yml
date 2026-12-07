@@ -6,6 +6,20 @@
 #   docker compose stop      停止（不删除容器/数据）
 
 services:
+  # ===== 数据库迁移（一次性任务）：让干净机器上的 docker compose up 自动建表 =====
+  migrate:
+    image: realtimehub-chat:latest
+    container_name: realtimehub-migrate
+    command: ["alembic", "upgrade", "head"]
+    environment:
+      - DATABASE_URL=mysql+aiomysql://app:apppass@mysql:3306/realtimehub
+    volumes:
+      - .:/code
+    depends_on:
+      mysql:
+        condition: service_healthy
+    restart: "no"
+
   # ===== 聊天应用（入口 app/main.py：FastAPI + WebSocket + Redis Streams + MySQL）=====
   chat:
     build:
@@ -37,6 +51,8 @@ services:
         condition: service_healthy   # 等 Redis 健康检查通过再启动 chat
       mysql:
         condition: service_healthy   # 等 MySQL 健康检查通过再启动 chat（W2 Day3 起需要）
+      migrate:
+        condition: service_completed_successfully   # 先跑完 alembic 建表
 
   # ===== 聊天消息异步落库消费者（W4 Day4：复用 chat 镜像，代码经 volume 挂载）=====
   chat-consumer:
@@ -57,6 +73,8 @@ services:
         condition: service_healthy
       mysql:
         condition: service_healthy
+      migrate:
+        condition: service_completed_successfully   # 确保表已建好
 
   # ===== 秒杀订单消费者（W6 Day3：复用镜像，代码经 volume 挂载）=====
   order-consumer:
@@ -77,6 +95,8 @@ services:
         condition: service_healthy
       mysql:
         condition: service_healthy
+      migrate:
+        condition: service_completed_successfully   # 确保表已建好
 
   # ===== Redis 7：聊天消息存储（Streams）=====
   redis:

@@ -64,6 +64,29 @@ pytest tests/ -q                             → 95 passed
 
 在新机器上：`cp .env.example .env`（改 JWT_SECRET）→ `docker compose up -d --build`，即可。
 
-## 五、面试一句话
+## 五、补充：compose 自动迁移服务
 
-> 镜像用 `.dockerignore` 把虚拟环境、git 和 `.env` 排除在构建上下文外，运行 CMD 不带热重载，开发用 compose 覆盖；`docker compose up -d --build` 一条命令拉起 Web + 两个消费者 + MySQL + Redis。
+干净机器的空数据库只有"库"没有"表"；原 compose 只启动应用，不会执行 Alembic。补一个一次性服务：
+
+```yaml
+migrate:
+  image: realtimehub-chat:latest
+  command: ["alembic", "upgrade", "head"]
+  environment:
+    - DATABASE_URL=mysql+aiomysql://app:apppass@mysql:3306/realtimehub
+  volumes: [".:/code"]
+  depends_on:
+    mysql:
+      condition: service_healthy
+  restart: "no"
+```
+
+chat / chat-consumer / order-consumer 都加 `migrate: condition: service_completed_successfully`，确保建表后才启动。
+
+**空库验证**：新建 `realtimehub_empty` → `docker compose run --rm -e DATABASE_URL=... migrate` → `information_schema` 表数量 **11** → 删除测试库。现在 `docker compose up -d --build` 才真正是一条命令从零启动。
+
+**提交：** `build: run alembic migrations automatically on compose up`
+
+## 六、面试一句话
+
+> 镜像用 `.dockerignore` 把虚拟环境、git 和 `.env` 排除在构建上下文外，运行 CMD 不带热重载，开发用 compose 覆盖；`docker compose up -d --build` 一条命令拉起 Web + 两个消费者 + MySQL + Redis，并用一次性 migrate 服务自动建表。
