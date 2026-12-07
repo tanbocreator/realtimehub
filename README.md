@@ -39,7 +39,7 @@ Python 3.11 · FastAPI · Starlette WebSocket · SQLAlchemy 2.0 (async) · Alemb
 
 ### 1. 缓存三兄弟（`GET /api/v1/shops/{id}`）
 
-- **Cache Aside**：读缓存 → 未命中查库 → 回写缓存；更新时删缓存。
+- **Cache Aside**：读缓存 → 未命中查库 → 回写缓存；读路径已实现，更新/删除缓存为后续项（当前没有店铺更新接口）。
 - **空值缓存 60s**：防缓存穿透（不存在的 id 每次都打库）。
 - **互斥锁重建**：`SET NX EX` 抢锁，只有抢到的请求回源，其余等待后重读；释放用 Lua 校验持有者（防误删别人的锁）。防击穿。
 - **随机 TTL（3600 + rand(300)）**：防缓存雪崩（同一时刻大批 key 同时过期）。
@@ -83,6 +83,29 @@ Python 3.11 · FastAPI · Starlette WebSocket · SQLAlchemy 2.0 (async) · Alemb
 
 压测过程中还发现并修复了 Redis 连接池上限（默认 50）在 100 并发下导致的 500，现通过 `REDIS_MAX_CONNECTIONS=200` 配置。
 
+### 压测复现（本机）
+
+```bash
+# 1. 服务已启动（migrate 会自动建表）
+docker compose up -d
+
+# 2. 生成独立压测数据并预热商铺缓存（文件权限 0600）
+PYTHONPATH=. .venv/bin/python scripts/loadtest_setup.py
+
+# 3. 商铺详情（热缓存，100 并发 × 30s）
+.venv/bin/locust -f scripts/locustfile.py ShopUser --headless \
+  -u 100 -r 100 -t 30s --host http://127.0.0.1:9080 \
+  --csv /tmp/locust_shop --only-summary
+
+# 4. 秒杀接口（300 个独立用户各一单，并发 50）
+.venv/bin/python scripts/loadtest_seckill.py \
+  --config /tmp/realtimehub_loadtest.json --base-url http://127.0.0.1:9080
+```
+
+- 商铺脚本依赖 `requirements-dev.txt` 里的 locust；`loadtest_setup.py` 会真正 GET 一次商铺详情来预热缓存，应用没起会直接报错。
+- 秒杀脚本只统计 200 成功请求的 avg/P95/QPS；出现 409/410/错误时默认退出码 1，避免"全失败也算成功"。
+- 重复跑秒杀前需重新执行 `loadtest_setup.py`（生成新券/新用户）；结束后可用 MySQL `order` 表与 `voucher.stock`、Redis `seckill:stock:*` / `XPENDING` 核对一致性。
+
 ## 本地启动
 
 ```bash
@@ -92,6 +115,8 @@ cp .env.example .env
 
 # 2. 一键启动（migrate 服务会自动执行 Alembic 迁移）
 docker compose up -d --build
+#    修改依赖/Dockerfile 后建议加 --force-recreate，确保两个 consumer 也用新镜像：
+#    docker compose up -d --build --force-recreate
 
 # 3. 可选：初始化演示数据
 docker compose exec chat python -m scripts.seed_demo      # 聊天测试账号与 token
@@ -124,7 +149,7 @@ python3.11 -m venv .venv
 # 95 passed
 ```
 
-GitHub Actions 每次 push 自动运行：Redis/MySQL 服务容器 → `alembic upgrade head` → 全量 pytest。
+GitHub Actions 在每次 push 到 `main` 或提交 PR 时自动运行：Redis/MySQL 服务容器 → `alembic upgrade head` → `alembic check` → 全量 pytest。
 
 ## 项目结构
 

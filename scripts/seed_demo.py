@@ -22,7 +22,7 @@ DEMO_USERS = [
 ]
 
 
-async def main():
+async def _seed():
     async with AsyncSessionLocal() as db:
         # 1) 房间（幂等）
         for name in ROOMS:
@@ -57,9 +57,16 @@ async def main():
         # 4) 打印 token（粘贴到浏览器页面输入框）
         for nickname, user in users.items():
             print(f"{nickname} token: {create_access_token(str(user.id))}")
-    # 关闭全局引擎连接，避免脚本退出时的 "Event loop is closed" 清理噪音
-    await engine.dispose()
+
+
+async def main() -> None:
+    """入口：无论成功还是异常，都释放数据库引擎连接。"""
+    try:
+        await _seed()
+    finally:
+        await engine.dispose()
 
 
 if __name__ == "__main__":
+
     asyncio.run(main())

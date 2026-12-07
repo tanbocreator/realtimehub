@@ -15,7 +15,7 @@ from app.seckill.models import SeckillVoucher, Voucher
 TITLE = "演示秒杀券"
 
 
-async def main():
+async def _seed():
     end_time = None
     async with AsyncSessionLocal() as db:
         voucher = await db.scalar(select(Voucher).where(Voucher.title == TITLE))
@@ -65,9 +65,16 @@ async def main():
         print(f"voucher_id={voucher.id} stock={voucher.stock}（Redis 库存已预热）")
     finally:
         await redis.aclose()
-    # 关闭全局引擎连接，避免脚本退出时的 "Event loop is closed" 清理噪音
-    await engine.dispose()
+
+
+async def main() -> None:
+    """入口：无论成功还是异常，都释放数据库引擎连接。"""
+    try:
+        await _seed()
+    finally:
+        await engine.dispose()
 
 
 if __name__ == "__main__":
+
     asyncio.run(main())
