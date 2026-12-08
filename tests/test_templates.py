@@ -17,6 +17,13 @@ def test_chat_user_list_uses_text_content():
     assert "nameEl.textContent = user" in src
 
 
+def test_chat_page_uses_login_form_not_token_input():
+    """聊天页必须是登录/注册界面，不能把 JWT 当成用户输入框暴露出来。"""
+    src = _read("chat.html")
+    assert 'name="token"' not in src
+    assert 'type="password"' in src
+
+
 def test_moderator_room_list_uses_text_content():
     """管理页房间/用户列表必须用 textContent。"""
     src = _read("moderator_chat.html")
