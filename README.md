@@ -6,9 +6,9 @@
 
 ## 界面
 
-![聊天页](docs/assets/chat.png)
+![登录页](docs/assets/login.png)
 
-极简 WebSocket 聊天页：输入 JWT、房间号即可连接；服务端在 `accept()` 之前完成 token 与房间成员校验。
+注册/登录页：后端校验密码并签发 JWT，前端自动保存并连接 WebSocket，**token 不在界面上显示**；服务端在 `accept()` 之前完成 token 与房间成员校验。
 
 ## 架构
 
@@ -119,7 +119,7 @@ docker compose up -d --build
 #    docker compose up -d --build --force-recreate
 
 # 3. 可选：初始化演示数据
-docker compose exec chat python -m scripts.seed_demo      # 聊天测试账号与 token
+docker compose exec chat python -m scripts.seed_demo      # 演示账号（alice/bob/moderator，密码 secret123）
 docker compose exec chat python -m scripts.seed_seckill   # 演示秒杀券
 ```
 
@@ -148,7 +148,7 @@ docker compose exec chat python -m scripts.seed_seckill   # 演示秒杀券
 python3.11 -m venv .venv
 .venv/bin/pip install -r requirements-dev.txt
 .venv/bin/python -m pytest tests/ -q
-# 95 passed
+# 98 passed
 ```
 
 GitHub Actions 在每次 push 到 `main` 或提交 PR 时自动运行：Redis/MySQL 服务容器 → `alembic upgrade head` → `alembic check` → 全量 pytest。
@@ -165,7 +165,7 @@ app/
   seckill/    Lua 闸门、同步/异步下单、订单消费者
 alembic/      数据库迁移
 scripts/      种子数据、演示、压测
-tests/        pytest（95 个）
+tests/        pytest（98 个）
 docs/         每周学习笔记、架构 spec、实施计划
 ```
 

@@ -20,14 +20,15 @@ RealtimeHub | 实时社交 / 秒杀后端（个人项目）        2026.11 - 202
 技术栈：Python · FastAPI · Redis · MySQL · SQLAlchemy 2.0 · Alembic ·
         WebSocket · Pydantic v2 · JWT · pytest · Docker · GitHub Actions
 
-- 基于 FastAPI + Redis Streams 实现 WebSocket 聊天与消息异步落库：握手前完成
-  JWT 与房间成员校验；消费者组用 ACK / Pending / XAUTOCLAIM 支持消费者故障恢复。
+- 基于 FastAPI + Redis Streams 实现 WebSocket 聊天与消息异步落库：注册/登录后由
+  后端签发 JWT，前端自动保存并连接（不在界面暴露 token）；握手前完成 JWT 与房间
+  成员校验；消费者组用 ACK / Pending / XAUTOCLAIM 支持消费者故障恢复。
 - 实现缓存三兄弟（空值缓存 / 互斥锁 / 随机 TTL）并接入安全分布式锁（Lua 校验
   持有者释放）；商铺详情热缓存 100 并发实测 QPS 781、P95 190ms。
 - 用 Redis Lua 原子闸门 + 数据库乐观锁 + 唯一索引实现秒杀防超卖与一人一单；
   200 用户抢 50 库存验收：订单 50、库存 0、每用户 1 单。
 - 用 Stream 消费者组做异步下单削峰：1000 请求、并发 50 下 service 层平均延迟
-  从 284ms 降到 74ms；pytest 95 个测试，GitHub Actions CI，Docker Compose
+  从 284ms 降到 74ms；pytest 98 个测试，GitHub Actions CI，Docker Compose
   一键启动（含自动迁移）。
 ```
 
@@ -40,7 +41,7 @@ RealtimeHub | 实时社交 / 秒杀后端（个人项目）        2026.11 - 202
 
 ```bash
 cd ~/realtimehub
-.venv/bin/python -m pytest tests/ -q     # 95 passed
+.venv/bin/python -m pytest tests/ -q     # 98 passed
 docker compose config -q                 # 无输出
 docker compose ps                        # 服务 Up；migrate Exited(0)
 curl -s -o /dev/null -w "%{http_code}\n" http://127.0.0.1:9080/    # 200
@@ -66,4 +67,4 @@ git status -sb                           # main...origin/main
 
 ## 五、面试一句话总结
 
-> 这是一个用 FastAPI + Redis + MySQL 做的实时社交/秒杀后端：聊天走 WebSocket + Stream 异步落库，商铺详情有缓存三兄弟，秒杀用 Lua 原子闸门 + Stream 削峰；实测 100 并发商铺 QPS 781/P95 190ms，秒杀 200 抢 50 无超卖，95 个测试 + GitHub Actions CI + Docker Compose 一键启动。
+> 这是一个用 FastAPI + Redis + MySQL 做的实时社交/秒杀后端：聊天走 WebSocket + Stream 异步落库，商铺详情有缓存三兄弟，秒杀用 Lua 原子闸门 + Stream 削峰；实测 100 并发商铺 QPS 781/P95 190ms，秒杀 200 抢 50 无超卖，98 个测试 + GitHub Actions CI + Docker Compose 一键启动。
