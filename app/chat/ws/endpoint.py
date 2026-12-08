@@ -44,6 +44,16 @@ async def websocket_endpoint(
     if not verified:
         print("failed verification")
         print(chat_info)
+        try:
+            # 明确告诉客户端原因；客户端会展示在空状态/状态栏里
+            await websocket.send_json(
+                {
+                    "type": "error",
+                    "msg": "该账号已在房间中，请关闭其他窗口后重试",
+                }
+            )
+        except RuntimeError:
+            pass
         await websocket.close()
     else:
         # 收消息协程 + 推消息协程并行

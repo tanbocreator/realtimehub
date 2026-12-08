@@ -557,7 +557,7 @@
                 </label>
                 <p id="login-error" class="form-error" role="alert"></p>
                 <button id="login-submit" type="submit" class="btn-connect">登录并进入</button>
-                <p class="form-hint">演示账号：<code>alice / 13000001001 / secret123</code></p>
+                <p class="form-hint">演示账号：<code>alice / 13000001001 / secret123</code> · 房间用 <code>chat:1</code></p>
             </form>
 
             <form id="register-form" class="auth-form hidden" action="#">
@@ -594,6 +594,7 @@
                 <span>房间</span>
                 <input id="room-input" value="chat:1" autocomplete="off" placeholder="chat:1">
             </label>
+            <p class="form-hint">演示房间：<code>chat:1</code>（新用户注册后自动加入）</p>
             <button id="join-room" class="btn-connect" type="button">进入房间</button>
             <button id="logout" class="btn-ghost" type="button">退出登录</button>
         </section>
@@ -665,6 +666,7 @@
     let authToken = sessionStorage.getItem(TOKEN_KEY) || '';
     let currentUser = null;
     let currentRoom = sessionStorage.getItem(ROOM_KEY) || 'chat:1';
+    let enterError = '';   // 最近一次"进房失败"的原因（房间权限/重复登录/超时）
 
     const authPanel = document.getElementById('auth-panel');
     const userPanel = document.getElementById('user-panel');
@@ -886,6 +888,13 @@
                 addSystem(data.msg);
             }
             renderUsers(data.users);
+        } else if (data.type === 'error') {
+            enterError = data.msg || '无法进入房间';
+            setStatus('error', '连接失败');
+            setComposerEnabled(false);
+            setEmpty('无法进入房间', enterError);
+            showEmpty(true);
+            log(enterError);
         }
     }
 
@@ -1024,6 +1033,7 @@
         renderUsers('');
         setStatus('connecting', '连接中…');
         setComposerEnabled(false);
+        enterError = '';
         log('正在进入 ' + targetRoom + ' …');
 
         const protocol = window.location.protocol === 'https:' ? 'wss://' : 'ws://';
@@ -1034,15 +1044,23 @@
         });
         ws = new WebSocket(protocol + window.location.host + '/ws?' + params.toString());
 
+        let opened = false;
+
         const connectTimer = setTimeout(function () {
             if (ws && ws.readyState !== WebSocket.OPEN) {
+                enterError = '连接超时：请确认房间（演示用 chat:1）或重新登录';
                 setStatus('error', '连接失败');
-                log('连接失败：请确认房间权限，或重新登录');
+                setComposerEnabled(false);
+                setEmpty('无法进入房间', enterError);
+                showEmpty(true);
+                log(enterError);
             }
         }, 4000);
 
         ws.onopen = function () {
             clearTimeout(connectTimer);
+            opened = true;
+            enterError = '';
             setStatus('online', '已连接');
             setComposerEnabled(true);
             log('已进入 ' + targetRoom);
@@ -1050,14 +1068,27 @@
 
         ws.onclose = function (event) {
             clearTimeout(connectTimer);
-            setStatus('offline', '已断开');
+            const entered = opened;
+            opened = false;
+            setStatus(entered ? 'offline' : 'error', entered ? '已断开' : '连接失败');
             setComposerEnabled(false);
             renderUsers('');
             if (!messagesEl.children.length) {
-                setEmpty('连接已断开', '点击左侧「进入房间」重试，或重新登录。');
+                if (entered) {
+                    setEmpty('连接已断开', '点击左侧「进入房间」重试，或重新登录。');
+                } else {
+                    setEmpty(
+                        '无法进入房间',
+                        enterError || '该账号可能已在其他窗口连接，或没有该房间权限。请关闭其他窗口后重试。'
+                    );
+                }
                 showEmpty(true);
             }
-            log('连接已断开' + (event.reason ? '：' + event.reason : ''));
+            log(
+                entered
+                    ? '连接已断开' + (event.reason ? '：' + event.reason : '')
+                    : (enterError || '无法进入房间')
+            );
         };
 
         ws.onerror = function () {

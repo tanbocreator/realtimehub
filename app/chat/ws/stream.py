@@ -52,6 +52,10 @@ async def ws_send_moderator(websocket: WebSocket, chat_info: dict):
         except ConnectionClosedOK:
             ws_connected = False
 
+        except RuntimeError:
+            # 连接已关闭后继续 send：优雅停止，不要让异常冒泡
+            ws_connected = False
+
 
 async def ws_send(websocket: WebSocket, chat_info: dict):
     """用户端：先回放最近 NUM_PREVIOUS 条历史，再阻塞监听新消息推给客户端。"""
@@ -92,6 +96,10 @@ async def ws_send(websocket: WebSocket, chat_info: dict):
         except ConnectionClosedOK:
             ws_connected = False
 
+        except RuntimeError:
+            # Starlette 在连接已关闭后继续 send 会抛 RuntimeError（send after close）
+            ws_connected = False
+
         except ServerConnectionClosedError:
             print("redis server connection closed")
             return
@@ -112,36 +120,45 @@ async def ws_recieve(websocket: WebSocket, chat_info: dict):
     else:
         print("duplicate user error")
 
-    while ws_connected:
-        try:
-            data = await websocket.receive_json()
-            if type(data) == list and len(data):
-                data = data[0]
-            fields = {
-                "uname": chat_info["username"],
-                "msg": data["msg"],
-                "type": "comment",
-                "room": chat_info["room"],
-            }
-            await pool.xadd(
-                name=f"{chat_info['room']}:stream",
-                fields=fields,
-                id="*",
-                maxlen=STREAM_MAX_LEN,
-            )
+    try:
+        while ws_connected:
+            try:
+                data = await websocket.receive_json()
+                if type(data) == list and len(data):
+                    data = data[0]
+                fields = {
+                    "uname": chat_info["username"],
+                    "msg": data["msg"],
+                    "type": "comment",
+                    "room": chat_info["room"],
+                }
+                await pool.xadd(
+                    name=f"{chat_info['room']}:stream",
+                    fields=fields,
+                    id="*",
+                    maxlen=STREAM_MAX_LEN,
+                )
 
-        except WebSocketDisconnect:
-            await remove_room_user(chat_info, pool)
-            await announce(pool, chat_info, "disconnected")
-            ws_connected = False
+            except WebSocketDisconnect:
+                break
 
-        except ServerConnectionClosedError:
-            print("redis server connection closed")
-            return
+            except ServerConnectionClosedError:
+                print("redis server connection closed")
+                return
 
-        except ConnectionRefusedError:
-            print("redis server connection closed")
-            return
+            except ConnectionRefusedError:
+                print("redis server connection closed")
+                return
+    finally:
+        # 只清理本连接真正加入的用户：重复连接（added=0）不能删别人的在线记录。
+        # 也必须覆盖 ws_send 崩溃导致 gather 取消本协程的情况，否则刷新后
+        # 同一账号会被 verify_user_for_room 当成"重复用户"拒绝。
+        if added:
+            try:
+                await remove_room_user(chat_info, pool)
+                await announce(pool, chat_info, "disconnected")
+            except Exception as exc:  # 清理失败不应掩盖原始异常
+                print("cleanup room user failed:", exc)
 
 
 
