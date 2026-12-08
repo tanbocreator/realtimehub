@@ -507,16 +507,32 @@
         .btn-send svg { width: 16px; height: 16px; }
 
         @media (max-width: 860px) {
-            body { padding: 12px; }
+            body { padding: 8px; }
+            /* 窄屏：整个应用固定一屏高，侧边栏内部滚动，聊天输入框始终可见 */
             .app {
                 grid-template-columns: 1fr;
-                height: auto;
-                min-height: calc(100vh - 24px);
+                grid-template-rows: auto minmax(0, 1fr);
+                height: calc(100vh - 16px);
+                height: calc(100dvh - 16px);
+                min-height: 0;
+                border-radius: 20px;
             }
-            .sidebar { padding: 20px; }
-            .online { max-height: 180px; }
-            .messages-wrap { min-height: 420px; }
+            .sidebar {
+                max-height: 42dvh;
+                overflow-y: auto;
+                padding: 16px;
+                gap: 14px;
+            }
+            .online { max-height: 120px; }
+            .chat { min-height: 0; }
+            .messages-wrap { min-height: 0; }
             .message { max-width: 92%; }
+            .chat-head { padding: 14px 16px; }
+            .notice { padding: 8px 16px; }
+            .messages { padding: 16px; }
+            .composer { padding: 10px 12px; }
+            .composer input { padding: 10px 12px; }
+            .btn-send { padding: 0 14px; }
         }
     </style>
 </head>
@@ -1070,24 +1086,32 @@
             clearTimeout(connectTimer);
             const entered = opened;
             opened = false;
-            setStatus(entered ? 'offline' : 'error', entered ? '已断开' : '连接失败');
+            if (enterError) {
+                setStatus('error', '连接失败');
+            } else {
+                setStatus(entered ? 'offline' : 'error', entered ? '已断开' : '连接失败');
+            }
             setComposerEnabled(false);
             renderUsers('');
             if (!messagesEl.children.length) {
-                if (entered) {
+                if (enterError) {
+                    setEmpty('无法进入房间', enterError);
+                } else if (entered) {
                     setEmpty('连接已断开', '点击左侧「进入房间」重试，或重新登录。');
                 } else {
                     setEmpty(
                         '无法进入房间',
-                        enterError || '该账号可能已在其他窗口连接，或没有该房间权限。请关闭其他窗口后重试。'
+                        '该账号可能已在其他窗口连接，或没有该房间权限。请关闭其他窗口后重试。'
                     );
                 }
                 showEmpty(true);
             }
             log(
-                entered
-                    ? '连接已断开' + (event.reason ? '：' + event.reason : '')
-                    : (enterError || '无法进入房间')
+                enterError
+                    ? enterError
+                    : (entered
+                        ? '连接已断开' + (event.reason ? '：' + event.reason : '')
+                        : '无法进入房间')
             );
         };
 
