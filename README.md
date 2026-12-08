@@ -148,7 +148,7 @@ docker compose exec chat python -m scripts.seed_seckill   # 演示秒杀券
 python3.11 -m venv .venv
 .venv/bin/pip install -r requirements-dev.txt
 .venv/bin/python -m pytest tests/ -q
-# 98 passed
+# 100 passed
 ```
 
 GitHub Actions 在每次 push 到 `main` 或提交 PR 时自动运行：Redis/MySQL 服务容器 → `alembic upgrade head` → `alembic check` → 全量 pytest。
@@ -165,7 +165,7 @@ app/
   seckill/    Lua 闸门、同步/异步下单、订单消费者
 alembic/      数据库迁移
 scripts/      种子数据、演示、压测
-tests/        pytest（98 个）
+tests/        pytest（100 个）
 docs/         每周学习笔记、架构 spec、实施计划
 ```
 
